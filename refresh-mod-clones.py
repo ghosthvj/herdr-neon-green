@@ -96,8 +96,9 @@ RULES: dict[str, list[tuple[str, str, int]]] = {
             1,
         ),
         # The clock reads the seconds while an agent works. A working or blocked card is
-        # redrawn every second, so `1m 05s` moves; a quiet card keeps the mod's 30 s tick,
-        # where seconds would jump from `12` to `42` and read as a lie.
+        # redrawn every second, so `1:05` moves; a quiet card keeps the mod's 30 s tick,
+        # where seconds would jump from `12` to `42` and read as a lie. Stopwatch shape
+        # rather than `1m 05s`: fewer glyphs for the same information in a narrow card.
         (
             [
             "function duration(ms) {",
@@ -108,17 +109,27 @@ RULES: dict[str, list[tuple[str, str, int]]] = {
         ],
             1,
         ),
+        # `Math.floor` throughout: the shipped `Math.round` printed `60s` for the last half
+        # second of the first minute, and `0:60` would be worse.
         (
             [
+            "  const m = Math.floor(ms / 60000);",
             "  if (m < 1) return \"<1m\";",
             "  if (m < 60) return `${m}m`;",
+            "  const h = Math.floor(m / 60);",
+            "  return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;",
         ],
             [
-            "  if (m < 1) return `${Math.max(1, Math.round(ms / 1000))}s`;",
+            "  const s = Math.floor(ms / 1000);",
+            "  const m = Math.floor(s / 60);",
+            "  const two = (n) => String(n).padStart(2, \"0\");",
             "  if (m < 60) {",
-            "    if (!fine) return `${m}m`;",
-            "    return `${m}m ${String(Math.floor((ms % 60000) / 1000)).padStart(2, \"0\")}s`;",
+            "    if (!fine && m >= 1) return `${m}m`;",
+            "    return `${two(m)}:${two(s % 60)}`;",
             "  }",
+            "  const h = Math.floor(m / 60);",
+            "  if (h < 24) return fine ? `${two(h)}:${two(m % 60)}:${two(s % 60)}` : `${h}h`;",
+            "  return `${Math.floor(h / 24)}d`;",
         ],
             1,
         ),
@@ -175,7 +186,7 @@ RULES: dict[str, list[tuple[str, str, int]]] = {
             "          .when(Boolean(pic), (el) => el.child(div().flex_none().child(pic)))",
             "          .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().text_color(t.foreground).child(a.space_name || label(a)))",
             "          .when(st === \"working\", (el) => el.child(svg(\"mods/workspace-chrome/spinner.svg\").size(12).flex_none().text_color(t.working).spin(900)))",
-            "          .child(div().flex_none().text_size(loud ? 20 : 13).font_medium().text_color(loud ? color : t.dim).child(duration(now - this.since(a), loud))))",
+            "          .child(div().flex_none().text_size(loud ? 14 : 13).font_medium().text_color(loud ? color : t.dim).child(duration(now - this.since(a), loud))))",
             "        .when(Boolean(what), (el) => el.child(div().mt(6).pl(23).min_w(0).truncate().text_size(12).text_color(t.muted).child(what)));",
             "    };",
             "    const zoneRows = () => {",

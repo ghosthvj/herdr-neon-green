@@ -390,21 +390,40 @@ El costo es un redibujo por segundo **sólo mientras algo trabaja**; con todo qu
 
 #### El formato del reloj
 
-`duration(ms, fine)` decide qué se ve, y el segundo argumento es el que hace la diferencia:
+`duration(ms, fine)` decide qué se ve, y el segundo argumento es el que hace la diferencia. La forma es de
+cronómetro — `01:05`, `01:05:10` — y no `1m 05s`: los mismos datos en menos glifos, que es lo que importa en
+una tarjeta angosta.
 
-| Tramo | Agente loud (`1m 05s`) | Agente quieto (`34m`) |
+| Tramo | Agente loud (`01:05`) | Agente quieto (`34m`) |
 |---|---|---|
-| menos de 1 min | `1s`…`59s` | `1s`…`59s` |
-| menos de 1 h | `1m 05s` … `59m 59s` | `1m` … `59m` |
-| menos de 1 día | `2h` | `2h` |
-| más | `3d` | `3d` |
+| menos de 1 min | `00:00` … `00:59` | `00:00` … `00:59` |
+| menos de 1 h | `01:00` … `59:59` | `1m` … `59m` |
+| menos de 1 día | `01:00:00` … `23:59:59` | `1h` … `23h` |
+| 1 día o más | `1d`, `2d`, … | `1d`, `2d`, … |
+
+Tres bordes del rango, para que la tabla se pueda reproducir sin leer el código:
+
+- **Todos los campos van rellenos a dos dígitos**, no `M:SS` ni `H:MM:SS`. Es a propósito: `1:05` a secas
+  se puede leer como una hora y cinco minutos, y `01:05` ya no; la misma lógica pide `01:05:10` en vez de
+  `1:05:10`. El campo de horas aparece recién cuando pasa la hora, así que `01:05` nunca es ambiguo por
+  tener dos campos y `01:05:10` por tener tres.
+- Todo va con `Math.floor`. El mod original usaba `Math.round` y por eso imprimía `60s` en el último medio
+  segundo del primer minuto; con esta forma eso habría sido `00:60`. Los dígitos de relleno también evitan
+  que el ancho baile mientras corre.
+- Arriba de la hora el segundo aparece sólo en la tarjeta loud; el quieto queda en `1h`. Arriba del día el
+  minuto también desaparece, en las dos: `3d`.
 
 Los segundos existen sólo en las tarjetas loud porque son las únicas que se redibujan cada segundo: en una
-quieta, el tick de 30 s mostraría `34m 12s` y medio minuto después `34m 42s`. Arriba de la hora el segundo
-no aporta nada en ninguno de los dos casos.
+quieta, el tick de 30 s mostraría `34:12` y medio minuto después `34:42`. Por eso el formato fino no llega
+a `IDLE` — ahí queda `35m`, `1h`, `2d` — y por eso la tarjeta loud lo pone a **14 px** (el nombre está en
+15) y la quieta en 13, en `t.dim`.
 
-El reloj mide desde el último cambio de estado — el mismo `since()` que ordena por prioridad —, así que la
-tarjeta no lleva rúbrica de cuándo arrancó el agente, sino de cuánto lleva en lo que está haciendo.
+Si algún día querés segundos también en `IDLE`, el cambio no es el formato: es aflojar el tick de 1 s para
+que corra aunque no haya nada loud. Mientras el tick siga condicionado a `this.loud`, mostrar segundos ahí
+sería mostrar números congelados.
+
+El reloj mide desde el último cambio de estado — el mismo `since()` que desempata el orden por prioridad —,
+así que la tarjeta no lleva rúbrica de cuándo arrancó el agente, sino de cuánto lleva en lo que está haciendo.
 
 Si un fondo no cambia, cambiá `.bg(t.surface)` por el hex literal `.bg("#0A1410")`:
 `theme().surface` podría devolver un derivado en vez de tu override.
