@@ -388,6 +388,24 @@ Dos mecánicas, sin las cuales el contador se queda en `1s`:
 
 El costo es un redibujo por segundo **sólo mientras algo trabaja**; con todo quieto no se redibuja nada.
 
+#### El formato del reloj
+
+`duration(ms, fine)` decide qué se ve, y el segundo argumento es el que hace la diferencia:
+
+| Tramo | Agente loud (`1m 05s`) | Agente quieto (`34m`) |
+|---|---|---|
+| menos de 1 min | `1s`…`59s` | `1s`…`59s` |
+| menos de 1 h | `1m 05s` … `59m 59s` | `1m` … `59m` |
+| menos de 1 día | `2h` | `2h` |
+| más | `3d` | `3d` |
+
+Los segundos existen sólo en las tarjetas loud porque son las únicas que se redibujan cada segundo: en una
+quieta, el tick de 30 s mostraría `34m 12s` y medio minuto después `34m 42s`. Arriba de la hora el segundo
+no aporta nada en ninguno de los dos casos.
+
+El reloj mide desde el último cambio de estado — el mismo `since()` que ordena por prioridad —, así que la
+tarjeta no lleva rúbrica de cuándo arrancó el agente, sino de cuánto lleva en lo que está haciendo.
+
 Si un fondo no cambia, cambiá `.bg(t.surface)` por el hex literal `.bg("#0A1410")`:
 `theme().surface` podría devolver un derivado en vez de tu override.
 

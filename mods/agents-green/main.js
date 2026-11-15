@@ -62,10 +62,14 @@ const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[
 const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
 const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
 
-function duration(ms) {
+// Seconds only where the 1 s tick keeps them honest: working and blocked cards.
+function duration(ms, fine = false) {
   const m = Math.floor(ms / 60000);
   if (m < 1) return `${Math.max(1, Math.round(ms / 1000))}s`;
-  if (m < 60) return `${m}m`;
+  if (m < 60) {
+    if (!fine) return `${m}m`;
+    return `${m}m ${String(Math.floor((ms % 60000) / 1000)).padStart(2, "0")}s`;
+  }
   const h = Math.floor(m / 60);
   return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
@@ -459,7 +463,7 @@ export default class Agents extends View {
           .when(Boolean(pic), (el) => el.child(div().flex_none().child(pic)))
           .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().text_color(t.foreground).child(a.space_name || label(a)))
           .when(st === "working", (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-          .child(div().flex_none().text_size(loud ? 20 : 13).font_medium().text_color(loud ? color : t.dim).child(duration(now - this.since(a)))))
+          .child(div().flex_none().text_size(loud ? 20 : 13).font_medium().text_color(loud ? color : t.dim).child(duration(now - this.since(a), loud))))
         .when(Boolean(what), (el) => el.child(div().mt(6).pl(23).min_w(0).truncate().text_size(14).text_color(t.muted).child(what)));
     };
     const zoneRows = () => {
