@@ -1,0 +1,27 @@
+{
+  "title": "Panel de agentes de Herdr",
+  "brief": "Tres direcciones para el aspecto del panel de agentes en la barra lateral de Herdr, usando los tokens del tema Cyber de myDESIGN.md. El panel mide 268 px de ancho real y vive en una columna alta.",
+  "artboards": [
+    {
+      "file": "01-estado-al-borde.html",
+      "title": "Estado al borde",
+      "tradeoff": "El estado se lee de un tirón por la barra izquierda y el grupo lo nombra; mantiene la taxonomía actual. Cuesta ancho útil en un panel de 268 px y el ojo tiene que recorrer el filete.",
+      "width": 300,
+      "height": 680
+    },
+    {
+      "file": "02-tabla-monoespaciada.html",
+      "title": "Tabla monoespaciada",
+      "tradeoff": "Máxima comparación: columnas alineadas y filas de 24 px, entran casi el doble de agentes. Cuesta calidez y la lectura se vuelve más de escritorio que de panel lateral.",
+      "width": 300,
+      "height": 680
+    },
+    {
+      "file": "03-prioridad-por-atencion.html",
+      "title": "Prioridad por atención",
+      "tradeoff": "Lo que te necesita y lo que corre ahora se lleva el espacio y la tipografía; lo inactivo se agrupa en una fila. La rosa marca gentle-shell y sólo la fila enfocada la lleva en color. Cuesta el panorama completo de un vistazo y ocupa más alto por agente activo.",
+      "width": 300,
+      "height": 680
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "zoom": 1.0,
+  "sounds": {
+    "enabled": true
+  },
+  "font_ligatures": false,
+  "minimum_contrast": 1.0,
+  "appearance": "dark",
+  "theme": "verde-neon-cyber",
+  "font": "JetBrains Mono",
+  "ui_font": "Segoe UI"
+}

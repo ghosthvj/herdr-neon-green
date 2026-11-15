@@ -1,0 +1,13 @@
+# Herdr rewrites these on every start: they follow your installed version, not this repo.
+*.d.ts
+
+# The refresh script keeps previous clones here.
+mod-backups/
+*.bak-*
+
+# Per-screen UI state (panel widths, focus, theme picks by click).
+.state/
+
+# Python leftovers
+__pycache__/
+*.pyc
