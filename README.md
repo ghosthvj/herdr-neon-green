@@ -16,6 +16,7 @@ No es un tema suelto: es la interfaz completa, con la razón de cada decisión e
 | `settings.json` | Activa el tema, fija las fuentes y el tamaño | Sí |
 | `mods/*-green/` | Cuatro clones de mods de Herdr con el sidebar en `--surface`, la rosa de gentle-shell, el modo de orden `Zones` y el botón de Issues | Sí |
 | `mods/issues/` | [herdr-issues](https://github.com/jankeesvw/herdr-issues) (MIT), **sin modificar** | Sí |
+| — (no viven acá) | [better-files](https://github.com/munza/herdr-mods/tree/main/better-files) y [better-changes](https://github.com/munza/herdr-mods/tree/main/better-changes) (Apache-2.0): el árbol de archivos y el panel Git que usa el layout | Sí, se bajan de su repo — ver abajo |
 | `refresh-mod-clones.py` | Re-clona y re-parchea los cuatro mods desde el Herdr instalado | No (es una herramienta) |
 | `design/agents-panel/` | Tres tableros de gentle-design para el panel de agentes: estado al borde, tabla monoespaciada y prioridad por atención | No |
 | `design-system/myDESIGN.md` | El sistema de diseño del que salen todos los colores | No |
@@ -31,6 +32,11 @@ Copiar el contenido de `themes/`, `layouts/`, `settings.json` y `mods/` sobre el
 
 Herdr relee todo en menos de un segundo: no hace falta reiniciar. Después elegir el layout con
 `Ctrl+Shift+L` (`my-green`) y el tema desde Settings → Look.
+
+**El layout espera dos mods que no viven en este repo.** Los bloques `files` y `changes` de
+`my-green.json` apuntan a `better-files` y `better-changes` de
+[munza/herdr-mods](https://github.com/munza/herdr-mods). Sin ellos, esas dos pestañas del panel quedan
+vacías — el resto del layout funciona igual. Cómo instalarlos: [más abajo](#los-mods-better-files-y-better-changes-terceros-no-incluidos).
 
 ## Mantenimiento
 
@@ -51,6 +57,7 @@ reemplazarlo, y valida con `node --check` antes de mover una sola carpeta.
 
 - **Herdr** y sus mods base: [herdrdev/herdr-app](https://github.com/herdrdev/herdr-app).
 - **Panel de Issues**: [jankeesvw/herdr-issues](https://github.com/jankeesvw/herdr-issues), MIT, incluido sin cambios.
+- **Panel Git y árbol de archivos**: [munza/herdr-mods](https://github.com/munza/herdr-mods), Apache-2.0, **no incluidos** en este repo: se instalan desde su repo.
 - **Sistema de diseño**: mío (`design-system/myDESIGN.md`).
 
 ---
@@ -85,6 +92,7 @@ Si algo no aplica, el motivo queda escrito en `settings.error` o `layout.error` 
 | `mods/spaces-green/` | Clon del mod `spaces`: fondo en `surface`, lista de spaces con fondo en `surface`, space activo en `raised` | Opcional — requiere el layout |
 | `mods/workspace-chrome-green/` | Clon del mod `workspace-chrome`: brand (logo) y footer (Settings / Add machine) en `surface` | Opcional — requiere el layout |
 | `mods/issues/` | Mod de terceros [herdr-issues](https://github.com/jankeesvw/herdr-issues) (MIT): panel de GitHub issues. **Sin modificar** | Opcional — ver abajo |
+| — (no incluidos) | Mods de terceros [better-files](https://github.com/munza/herdr-mods/tree/main/better-files) y [better-changes](https://github.com/munza/herdr-mods/tree/main/better-changes) (Apache-2.0): árbol de archivos y panel Git. No se copian acá, se instalan desde su repo | Opcional — requiere el layout, ver abajo |
 | `mods/tabs-green/` | Clon del mod `tabs`: agrega el botón **Issues** después de `Changes` y antes de los controles de ventana, más su ícono | Opcional — requiere el layout |
 
 ### Ajustes de la segunda pasada
@@ -126,6 +134,52 @@ Todos los `text_size()` del sidebar subieron:
 Los altos de fila no se tocaron (30 px de fila, 41 de header, 26 de cabecera de máquina): hay margen
 suficiente. Los CRLF se conservaron. Si sigue chico, subí el mapa un escalón más (13 → 16); si algo
 se recorta, es el momento de subir también `rowHeight` en `spaces-green/main.js`.
+
+### Los mods `better-files` y `better-changes` (terceros, no incluidos)
+
+- **Proyecto:** https://github.com/munza/herdr-mods
+- **Autor:** munza · **Licencia:** Apache-2.0 (ver el `NOTICE` del repo: sus mods derivan de los que trae Herdr, e `better-icons` de Material Icon Theme, MIT)
+- **Estado local:** no se copian a este repo. El layout `my-green` los espera instalados en el home de Herdr.
+- **Clonar:** `git clone https://github.com/munza/herdr-mods`
+
+Son dos mods independientes, cada uno en su carpeta:
+
+| Mod | Qué es | Carpeta a copiar |
+|---|---|---|
+| `better-files` | Árbol de archivos con marcas de Git y visor en el panel central | `better-files/mods/better-files` |
+| `better-changes` | Panel Git: staged/unstaged, stage, commit y amend, historial y diff inline o al costado | `better-changes/mods/better-changes` |
+
+**Instalación:** clonar el repo y copiar esas dos carpetas dentro de `mods/` en el home de Herdr, o
+pedirle al agente de Herdr que agregue cada una por su URL, que es el método que documenta el propio
+repo:
+
+```text
+Read ~/.config/herdr-app/AGENTS.md, then add this mod: https://github.com/munza/herdr-mods/tree/main/better-files
+Read ~/.config/herdr-app/AGENTS.md, then add this mod: https://github.com/munza/herdr-mods/tree/main/better-changes
+```
+
+**Cómo los usa el layout:** son dos bloques del `stack` de `panel-body`, con ids `files` y `changes`.
+Los ids se dejan como estaban y se cambia sólo el `content.mod`, porque los botones **Files** y
+**Changes** de `mods/tabs-green` abren el panel por el **id del nodo del stack** (`layout.select` con
+`child: id`), no por el nombre del mod.
+
+**Precondición:** `git` en la máquina del space (`better-changes` corre `git`; `better-files` además usa
+`hc` para pasarle un archivo a un agente). No necesitan `gh`.
+
+**`better-icons` es opcional y no se usa acá.** Los dos mods traen una copia de `file-icons.js` que
+sondea `mods/better-icons`; si la carpeta no está, caen solos a sus iconos planos. No hay que
+configurar nada para eso.
+
+**Límite de filas:** `better-changes` dibuja hasta `settings.limits.files` archivos (default **1000**).
+Con miles de archivos sin trackear el render se interrumpe y Herdr muestra *This view could not be
+re-rendered*. Si pasa, se baja ese número en el `mod.json` **instalado** (no en este repo):
+
+```json
+{ "settings": { "limits": { "files": 300 } } }
+```
+
+**Versión:** probados contra Herdr 0.1.16 en este setup; el repo de munza declara layouts clonados de
+0.1.13, así que conviene revisar `herdr.d.ts` si algo deja de andar tras una actualización.
 
 ### El mod `issues` (tercero, sin modificar)
 
