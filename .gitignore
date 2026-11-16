@@ -11,3 +11,6 @@ mod-backups/
 # Python leftovers
 __pycache__/
 *.pyc
+
+# Design artboards stay local: they are working material, not shipped files.
+design/
