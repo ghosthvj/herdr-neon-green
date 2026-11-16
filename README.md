@@ -89,7 +89,7 @@ Si algo no aplica, el motivo queda escrito en `settings.error` o `layout.error` 
 | `layouts/.state/main.json` | Elige el tema del layout `main` (dark→Cyber, light→Elegant) y ajusta el marco de pane a `radius: 2.0`, `border`/`focus` 1.5 | Opcional — ver abajo |
 | `layouts/my-green.json` | Layout propio clonado de `main`: marco de pane con foco de 2 px y el panel de agents apuntando al mod clonado | Opcional — ver abajo |
 | `mods/agents-green/` | Clon del mod `agents`: fondo en `surface`, fila enfocada en `raised`, la rosa de gentle-shell y un tercer modo de orden, `Zones` | Opcional — requiere el layout |
-| `mods/spaces-green/` | Clon del mod `spaces`: fondo en `surface`, lista de spaces con fondo en `surface`, space activo en `raised` | Opcional — requiere el layout |
+| `mods/spaces-green/` | Clon del mod `spaces`: fondo en `surface` y cada space como **tarjeta** de tres líneas — chip de color, rama con `↑/↓` y el agente que lo trabaja—, con borde de estado a la izquierda y separadores de máquina en versalitas. Activo en `raised` | Opcional — requiere el layout |
 | `mods/workspace-chrome-green/` | Clon del mod `workspace-chrome`: brand (logo) y footer (Settings / Add machine) en `surface` | Opcional — requiere el layout |
 | `mods/issues/` | Mod de terceros [herdr-issues](https://github.com/jankeesvw/herdr-issues) (MIT): panel de GitHub issues. **Sin modificar** | Opcional — ver abajo |
 | — (no incluidos) | Mods de terceros [better-files](https://github.com/munza/herdr-mods/tree/main/better-files) y [better-changes](https://github.com/munza/herdr-mods/tree/main/better-changes) (Apache-2.0): árbol de archivos y panel Git. No se copian acá, se instalan desde su repo | Opcional — requiere el layout, ver abajo |
@@ -131,9 +131,15 @@ Todos los `text_size()` del sidebar subieron:
 | 13 | 15 |
 | 13.5 | 15.5 |
 
-Los altos de fila no se tocaron (30 px de fila, 41 de header, 26 de cabecera de máquina): hay margen
-suficiente. Los CRLF se conservaron. Si sigue chico, subí el mapa un escalón más (13 → 16); si algo
-se recorta, es el momento de subir también `rowHeight` en `spaces-green/main.js`.
+Los altos del **riel** no se tocaron (28 px de fila, 41 de header, 26 de cabecera de máquina): hay margen
+suficiente. La lista expandida ya no usa `rowHeight`: cada space es una tarjeta de tres líneas con alto por
+contenido (ver `design/spaces-panel/02-tarjetas-de-proyecto.html`). Los CRLF se conservaron. Si el texto
+sigue chico, subí el mapa un escalón más (13 → 16); si algo se recorta en el riel, es el momento de subir
+también `rowHeight` en `spaces-green/main.js`.
+
+Las tallas de la tarjeta se escriben en la regla con los valores **pre-bump**: la tarjeta pide 11.5/12/14/9
+en el clon, así que la regla dice 10/10.5/14/9. `text_size(14)` y `text_size(9)` no están en `SIZE_MAP` y
+quedan como se escriben; `10` → 11.5 y `10.5` → 12 sí se mueven.
 
 ### Los mods `better-files` y `better-changes` (terceros, no incluidos)
 

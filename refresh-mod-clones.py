@@ -43,6 +43,100 @@ from pathlib import Path
 # so selected rows use `theme().raised` (the `--panel` token).
 #
 # (search, replace, expected occurrences in the shipped mod)
+# The space card, from design/spaces-panel/02-tarjetas-de-proyecto.html: a colour chip, a
+# second line for branch/behind, a third for the agent in it. Inserted as a whole method so the
+# rule that adds it stays one line of `find`; upstream's `row()` is left alone (dead) because a
+# 75-line find string would break on every Herdr update and take the whole mod down with it.
+SPACES_ANCHOR = "  // The rows, under a header per machine once one isn't this computer."
+SPACES_CARD = r"""  // A space as a card: its colour, where it stands in git, and who works in it.
+  // Its state lives on the left edge, like the agents panel's cards.
+  card({ w, i, g, tree }, t) {
+    const on = w.active;
+    const fromIndex = this.pressed === null ? -1 : spaces().findIndex(s => s.id === this.pressed);
+    const colors = shared("space.colors") ?? {};
+    const color = colors[w.id] ?? "ansi6";
+    const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
+    const edge = w.status === "blocked" ? t.blocked : w.status === "working" ? t.working : null;
+    const ORDER = ["blocked", "working", "done", "idle"];
+    const agent = agents().filter(a => a.space === w.id).sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status))[0];
+    const who = agent ? (agent.app ?? agent.program?.name ?? "agent") + " \u00b7 " + agent.status : "";
+    // The program's own glyph, and the rose for gentle-shell, as the agents panel does it.
+    const GENTLE = /gentle[- ]?shell/i;
+    const glyphOf = (a) => {
+      if (GENTLE.test([a?.app, a?.program?.name].filter(Boolean).join(" ")))
+        return svg("mods/agents-green/gentle-shell.svg").size(16).flex_none().text_color(t.muted);
+      if (!a?.program?.icon) return null;
+      return a.program.tint ? svg(a.program.icon).size(16).flex_none().text_color(t.dim) : image(a.program.icon).w(16).h(16).flex_none();
+    };
+    const raw = g?.branch ?? "";
+    const same = (x) => x.toLowerCase() === w.name.toLowerCase();
+    // The branch always shows: a card says where it stands, not only where it is unusual.
+    const repo = tree || !g || same(g.name) ? "" : g.name;
+    const tail = [repo, raw].filter(Boolean).join(" \u00b7 ");
+    return v_flex()
+      .relative()
+      .id(`space-${w.id}`)
+      .mb(6)
+      .px(9).pl(11).py(8)
+      .flex_none()
+      .rounded(8)
+      .border_1().border_color(on ? t.hover : t.border)
+      .when(on, (el) => el.bg(t.raised))
+      .when(!on, (el) => el.hover((s) => s.bg(t.hover + "40")))
+      .when(Boolean(edge), (el) => el.child(div().absolute().left(0).top(6).bottom(6).w(2).rounded(2).bg(edge)))
+      .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
+      .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
+        div().absolute().left(0).right(0).h(2).bg(t.accent)
+          .when(fromIndex < i, line => line.bottom(0))
+          .when(fromIndex > i, line => line.top(0)),
+      ))
+      .on_mouse_down("left", () => {
+        this.pressed = w.id;
+        this.over = w.id;
+      })
+      .on_mouse_move((_e, cx) => {
+        const source = spaces().find(s => s.id === this.pressed);
+        const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
+        if (this.pressed !== null && this.over !== over) {
+          this.over = over;
+          cx.notify();
+        }
+      })
+      .on_mouse_up("left", (_e, cx) => {
+        const from = this.pressed;
+        const over = this.over;
+        this.pressed = null;
+        this.over = null;
+        if (from !== null && over === w.id && from !== w.id) {
+          const index = spaces().findIndex(s => s.id === w.id);
+          if (index !== -1) run("space.move", { id: from, index: index + 1 });
+        } else if (from === w.id) run("space.select", { id: w.id });
+        cx.notify();
+      })
+      .on_mouse_down("right", () => this.menu(w))
+      .on_hover((hover, cx) => {
+        if (hover) this.hot = w.id;
+        else if (this.hot === w.id) this.hot = null;
+        cx.notify();
+      })
+      .child(h_flex().gap(7).items_center()
+        .child(div().size(22).flex_none().rounded(6).bg(fill).flex().items_center().justify_center().text_size(10).font_bold().text_color("#04120A").child([...w.name][0]?.toUpperCase() ?? "?"))
+        .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().text_color(t.foreground).child(w.name)))
+      .child(h_flex().gap(5).mt(5).items_center().text_size(10.5).text_color(t.muted)
+        .child(svg("mods/workspace-chrome/branch.svg").size(11).flex_none().text_color(t.dim))
+        .when(Boolean(tail), (el) => el.child(div().min_w(0).truncate().child(tail)))
+        .when(!g, (el) => el.child(div().text_color(t.dim).child("not a repo")))
+        .when((g?.ahead ?? 0) > 0, (el) => el.child(div().flex_none().text_color(t.ansi2).child(`\u2191${g.ahead}`)))
+        .when((g?.behind ?? 0) > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`\u2193${g.behind}`))))
+      .child(h_flex().gap(5).mt(6).h(16).items_center()
+        .when(Boolean(agent), (el) => el.child(h_flex().gap(5).items_center()
+          .when(Boolean(glyphOf(agent)), (el) => el.child(glyphOf(agent)))
+          .when(!glyphOf(agent), (el) => el.child(div().size(16).flex_none().rounded(8).bg(fill).flex().items_center().justify_center().text_size(9).font_bold().text_color("#04120A").child([...(agent.space_name ?? w.name)][0]?.toUpperCase() ?? "?")))
+          .child(div().min_w(0).truncate().text_size(10).text_color(agent.status === "blocked" ? t.blocked : t.dim).child(who))))
+        .when(!agent && (on || this.hot === w.id), (el) => el.child(div().text_size(10).text_color(t.dim).child("no agents"))));
+  }
+""".splitlines()
+
 RULES: dict[str, list[tuple[str, str, int]]] = {
     "agents": [
         (".bg(t.selected)", ".bg(t.raised)", 1),
@@ -271,6 +365,19 @@ RULES: dict[str, list[tuple[str, str, int]]] = {
         (".bg(t.chrome)", ".bg(t.surface)", 1),
         ("border_color(t.chrome)", "border_color(t.surface)", 1),
         (".bg(t.selected)", ".bg(t.raised)", 2),
+        ('import { View, div, svg } from "gpui-kit";', 'import { View, div, svg, image } from "gpui-kit";', 1),
+        # Cards instead of rows: design/spaces-panel/02-tarjetas-de-proyecto.html.
+        ("import { spaces, machines, panes, run, openOverlay,",
+         "import { spaces, machines, agents, panes, run, openOverlay,", 1),
+        (SPACES_ANCHOR, [*SPACES_CARD, SPACES_ANCHOR], 1),
+        ("    const draw = (r) => (collapsed ? this.compact(r, t) : this.row(r, t));",
+         "    const draw = (r) => (collapsed ? this.compact(r, t) : this.card(r, t));", 1),
+        # The monitor/server icon stays only in the rail, where it is the one thing
+        # naming the machine. Expanded, the head reads like artboard 01: versalitas + filete.
+        (["        .when(!collapsed, el => el.child(icon))", ""], [], 1),
+        ('        .when(!collapsed, el => el.child(div().flex_1().truncate().child(m ?? "This computer"))',
+         '        .when(!collapsed, el => el.child(div().flex_none().max_w(120).truncate().text_size(10).child((m ?? "This computer").toUpperCase())).child(div().flex_1().min_w(6).h(1).bg(t.border))',
+         1),
     ],
     "workspace-chrome": [
         (".bg(t.chrome)", ".bg(t.surface)", 2),
