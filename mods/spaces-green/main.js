@@ -302,7 +302,8 @@ export default class Spaces extends View {
     const colors = shared("space.colors") ?? {};
     const color = colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color]);
-    const edge = w.status === "blocked" ? t.blocked : w.status === "working" ? t.working : null;
+    // Done counts: it means the agent finished while you were not looking.
+    const edge = w.status === "blocked" ? t.blocked : w.status === "working" ? t.working : w.status === "done" ? t.done : null;
     const ORDER = ["blocked", "working", "done", "idle"];
     const agent = agents().filter(a => a.space === w.id).sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status))[0];
     const who = agent ? (agent.app ?? agent.program?.name ?? "agent") + " \u00b7 " + agent.status : "";
@@ -366,7 +367,8 @@ export default class Spaces extends View {
         cx.notify();
       })
       .child(h_flex().gap(7).items_center()
-        .child(div().size(22).flex_none().rounded(6).bg(fill).flex().items_center().justify_center().text_size(11.5).font_bold().text_color("#04120A").child([...w.name][0]?.toUpperCase() ?? "?"))
+        // A space is a folder: its colour goes in the stroke, not in a block of fill.
+        .child(svg("mods/workspace-chrome/folder.svg").size(15).flex_none().text_color(fill))
         .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().text_color(t.foreground).child(w.name)))
       .child(h_flex().gap(5).mt(5).items_center().text_size(12).text_color(t.muted)
         .child(svg("mods/workspace-chrome/branch.svg").size(11).flex_none().text_color(t.dim))

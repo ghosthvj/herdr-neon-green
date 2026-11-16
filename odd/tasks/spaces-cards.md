@@ -55,3 +55,14 @@ línea de inserción, fondo `raised` en el activo, y el modo riel (colapsado) in
 - **L5** — «en esta captura facturas está en hover. Creo que con el hover activo casi no se ve el texto»: el
   hover rellenaba la tarjeta con `t.hover` sólido (`#1E4D35`) y ahí `t.muted`/`t.dim` caían por debajo de AA.
   Ahora es un lavado `t.hover + "40"` (25 %), el truco de alfa que ya usaban los clones. Artboard 02 igual.
+- **L6** — «Implement the design artboard design/spaces-avatar/03-inicial-sin-color.html»: el chip de color del
+  space pasa a ser la inicial sola, `w(11)` en `t.dim` y sin caja, escrita `text_size(10.5)` en la regla para
+  que el bump la deje en 12. El color del space sigue vivo en `fill`, que usa el avatar de reserva del agente
+  cuando el programa no aporta glifo. `patch 124 lines`.
+- **L7** — «revierte los cambios referentes al artboart!! se seleccionó uno equivocado!! manten la franja verde
+  de done»: L6 queda revertida — el chip de color vuelve tal cual estaba— y se conserva sólo el filete verde
+  de `done`. El diff sin commitear es exactamente esa línea (`edge`) en el script y en el espejo.
+- **L8** — «el que quiero implementar es el artboart "Carpeta tintada" el que usa las carpetas con los
+  colores!»: el chip pasa a `svg("mods/workspace-chrome/folder.svg").size(15).text_color(fill)` — el folder
+  de Lucide que ya trae Herdr, en outline con `currentColor`, así que el color del space va en el trazo.
+  `patch 124 lines`, idempotente.
