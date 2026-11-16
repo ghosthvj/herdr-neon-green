@@ -450,7 +450,7 @@ export default class Agents extends View {
       const st = a.status ?? "idle";
       const color = t[st] ?? t.dim;
       const loud = st === "working" || st === "blocked";
-      const pic = agentIcon(a, 16, a.focused ? t.foreground : t.muted, all);
+      const pic = agentIcon(a, 22, a.focused ? t.foreground : t.muted, all);
       const what = activity(a);
       return v_flex()
         .id(`zone-${a.address}`)
@@ -466,7 +466,7 @@ export default class Agents extends View {
           .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().text_color(t.foreground).child(a.space_name || label(a)))
           .when(st === "working", (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
           .child(div().flex_none().text_size(loud ? 14 : 13).font_medium().text_color(loud ? color : t.dim).child(duration(now - this.since(a), loud))))
-        .when(Boolean(what), (el) => el.child(div().mt(6).pl(23).min_w(0).truncate().text_size(14).text_color(t.muted).child(what)));
+        .when(Boolean(what), (el) => el.child(div().mt(6).pl(29).min_w(0).truncate().text_size(14).text_color(t.muted).child(what)));
     };
     const zoneRows = () => {
       const rows = [];
