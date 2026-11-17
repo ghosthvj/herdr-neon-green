@@ -6,12 +6,14 @@ cuatro mods parcheados, el panel de GitHub Issues integrado y el script que mant
 cuando Herdr se actualiza.
 
 No es un tema suelto: es la interfaz completa, con la razón de cada decisión escrita al lado.
+También incluye un tema a juego para Gentle Shell.
 
 ## Qué hay acá
 
 | Ruta | Qué es | ¿Se copia al home de Herdr? |
 |---|---|---|
 | `themes/` | `verde-neon-cyber` y `verde-neon-elegant`: fondo, texto, cursor, selección, 16 ANSI y los 18 slots de chrome | Sí |
+| [`gentle-shell/themes/verde-neon-cyber.json`](gentle-shell/themes/verde-neon-cyber.json) | `Neon-Green`: tema para Gentle Shell con la paleta Cyber de Herdr | No |
 | `layouts/my-green.json` | Layout propio, clonado de `main`: marco de foco de 2 px, radio 2 y el panel de Issues conectado | Sí |
 | `settings.json` | Activa el tema, fija las fuentes y el tamaño | Sí |
 | `mods/*-green/` | Cuatro clones de mods de Herdr con el sidebar en `--surface`, la rosa de gentle-shell, el modo de orden `Zones` y el botón de Issues | Sí |
@@ -22,6 +24,8 @@ No es un tema suelto: es la interfaz completa, con la razón de cada decisión e
 | `design-system/myDESIGN.md` | El sistema de diseño del que salen todos los colores | No |
 
 ## Instalación
+
+### Herdr
 
 Copiar el contenido de `themes/`, `layouts/`, `settings.json` y `mods/` sobre el home de Herdr:
 
@@ -37,6 +41,14 @@ Herdr relee todo en menos de un segundo: no hace falta reiniciar. Después elegi
 `my-green.json` apuntan a `better-files` y `better-changes` de
 [munza/herdr-mods](https://github.com/munza/herdr-mods). Sin ellos, esas dos pestañas del panel quedan
 vacías — el resto del layout funciona igual. Cómo instalarlos: [más abajo](#los-mods-better-files-y-better-changes-terceros-no-incluidos).
+
+### Gentle Shell
+
+Copiá [`gentle-shell/themes/verde-neon-cyber.json`](gentle-shell/themes/verde-neon-cyber.json) a
+`~/.gentle-shell/agent/themes/verde-neon-cyber.json`. Si configuraste `PI_CODING_AGENT_DIR`, usá la
+carpeta `themes/` dentro de ese directorio. Creala si no existe.
+
+Después ejecutá `/gentle:customize` en Gentle Shell para abrir la configuración y elegí `Neon-Green` en **Theme**.
 
 ## Mantenimiento
 
@@ -69,13 +81,14 @@ necesitaba clones de mods, qué puede y qué no puede dibujar Herdr, y cómo vol
 
 ## Verde neón para Herdr — archivos a reemplazar
 
-Copia el **contenido** de esta carpeta sobre tu home de Herdr en Windows:
+Copiá `themes/`, `layouts/`, `settings.json` y `mods/` al home de Herdr en Windows.
+La carpeta `gentle-shell/` es independiente y no se copia a Herdr:
 
 ```
 %USERPROFILE%\.config\herdr-app\
 ```
 
-La estructura ya está armada, así que un "reemplazar todo" deja cada archivo en su sitio.
+Conservá la estructura de carpetas para que cada archivo quede en su sitio.
 Herdr relee los cambios en menos de un segundo: no hace falta reiniciar la app.
 Si algo no aplica, el motivo queda escrito en `settings.error` o `layout.error` dentro del home.
 
