@@ -372,6 +372,16 @@ Dos cosas que el clon agrega al mod `agents`:
   de byte a byte falla. Por lo mismo, las reglas que insertan el bloque de zonas usan los valores
   **pre-bump**: el generador los devuelve a 11/12.
 
+#### Subagentes de Gentle Shell en `Zones`
+
+Con la barra lateral expandida, `agents-green` consulta cada dos segundos los feeds de Gentle Shell de la máquina Linux del espacio activo. No hace falta pulsar **Probe**. Cada subagente activo aparece debajo de su sesión principal, siempre que el feed se pueda vincular sin ambigüedad a un terminal de Herdr por su PID o la cadena de procesos que lo inició. Si el turno de la sesión principal terminó pero quedan subagentes activos, la tarjeta sigue en **NOW** con **Waiting on N subagents**. Cuando termina el último, vuelve a **IDLE**; **NEEDS YOU** conserva la prioridad si la sesión está bloqueada.
+
+- **Perfiles habituales:** `~/.gentle-shell/agent` y `~/.pi/agent`, en la máquina remota. También funciona el perfil aislado de la prueba.
+- **Perfiles personalizados:** agrega sus rutas bajo el directorio personal a `~/.config/herdr-app/gentle-shell-roots.json` **en la máquina remota**. Por ejemplo: `["~/perfiles/gentle-trabajo"]`. Un perfil definido mediante `GENTLE_PI_AGENT_HOME` o `PI_CODING_AGENT_DIR` también se reconoce si el proceso remoto de Herdr hereda la variable.
+- **Qué se muestra:** nombre, estado y pasos reconocidos. No se envían preguntas, errores de herramientas ni el snapshot completo a la aplicación.
+
+Se requiere Python 3 en `/usr/bin/python3` y una sesión interactiva que publique el feed de escritorio de Gentle Shell. La detección no consulta otras máquinas en paralelo ni muestra filas para asociaciones ambiguas. Si hay más de 32 terminales candidatos o más de 64 entradas en la carpeta de snapshots de un perfil, el panel muestra **Subagent scan limit reached** en lugar de presentar resultados incompletos.
+
 #### La segunda línea de cada tarjeta
 
 Cascada `rama → tab nombrado → nada`, y la máquina **sólo** cuando hay agentes en más de una:

@@ -2,7 +2,8 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
+import { agents, terminals, panes, focused, spaces, run, exec, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
+import { autoTargets, refreshActivity, syncActivityTarget } from "./activity-probe.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -102,6 +103,13 @@ export default class Agents extends View {
     this.pendingPins = JSON.parse(localStorage.getItem("pins") ?? "[]");
     if (!this.pendingPins.length) localStorage.removeItem("pins");
     this.migratingPins = new Set();
+    this.activityScan = {};
+    cx.timer.every(2000, (cx) => {
+      if (this.activityScan.pending) return;
+      cx.spawn(async (cx) => {
+        if (await refreshActivity(this.activityScan, () => this.activityTarget(), exec)) cx.notify();
+      });
+    });
     cx.timer.every(30000, (cx) => cx.notify());
     // A working agent's clock has to move: refresh every second while anything is loud.
     cx.timer.every(1000, (cx) => { if (this.loud) cx.notify(); });
@@ -185,6 +193,14 @@ export default class Agents extends View {
     run("terminal.peek", { terminal: addr });
   }
 
+  activityTarget() {
+    if (narrow() || sortOf().id !== "zones") return null;
+    const on = spaces().find((s) => s.active)?.machine;
+    if (!on) return null;
+    const all = terminals();
+    return autoTargets(on, agents().filter(a => gentleShell(a, all)), all);
+  }
+
   // Live sub-agents of `addr`, depth first, each with the tree lines in front of it.
   tree(all, addr, lead = []) {
     const kids = all.filter((k) => k.parent === addr && k.state === "live");
@@ -252,7 +268,11 @@ export default class Agents extends View {
     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
     // it, it gets no row of its own, unless it's pinned.
     const nested = new Set(collapsed ? [] : list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));
-    list = list.filter((a) => a.pinned || !nested.has(a.address));
+    const scanTarget = !collapsed && sort.id === "zones" ? this.activityTarget() : null;
+    if (this.activityScan) syncActivityTarget(this.activityScan, scanTarget);
+    const activityScan = this.activityScan;
+    // A matched nested session owns its own subagent rows, never its Herdr parent's card.
+    list = list.filter((a) => a.pinned || !nested.has(a.address) || Boolean(activityScan?.result?.[a.address]?.active));
     const tabCounts = new Map();
     for (const a of list) tabCounts.set(a.tab, (tabCounts.get(a.tab) ?? 0) + 1);
     const byPriority = sort.id === "priority";
@@ -263,9 +283,11 @@ export default class Agents extends View {
     const rest = list.filter((a) => !a.pinned);
     list = [...pinned, ...rest];
     // Zones: what needs you first, then what works, then the quiet rest.
+    const waiting = (a) => (a.status === "idle" || a.status === "done") &&
+      (activityScan?.result?.[a.address]?.active ?? 0) > 0;
     const zoneBlocked = list.filter((a) => a.status === "blocked");
-    const zoneWorking = list.filter((a) => a.status === "working");
-    const zoneQuiet = list.filter((a) => a.status !== "blocked" && a.status !== "working");
+    const zoneWorking = list.filter((a) => a.status === "working" || waiting(a));
+    const zoneQuiet = list.filter((a) => a.status !== "blocked" && a.status !== "working" && !waiting(a));
     const zoneList = sort.id === "zones" ? [...zoneBlocked, ...zoneWorking, ...zoneQuiet] : list;
     setAgentOrder(zoneList.map((a) => a.address));
 
@@ -448,10 +470,13 @@ export default class Agents extends View {
       .child(div().text_size(13).text_color(t.dim).child(String(count)));
     const card = (a) => {
       const st = a.status ?? "idle";
-      const color = t[st] ?? t.dim;
+      const waitingOnSubagents = waiting(a);
+      const color = (waitingOnSubagents ? t.working : t[st]) ?? t.dim;
       const loud = st === "working" || st === "blocked";
       const pic = agentIcon(a, 22, a.focused ? t.foreground : t.muted, all);
       const what = activity(a);
+      const reading = activityScan?.result?.[a.address];
+      const items = reading?.items ?? [];
       return v_flex()
         .id(`zone-${a.address}`)
         .mx(10).mb(6).px(12).pt(10).pb(11)
@@ -466,7 +491,17 @@ export default class Agents extends View {
           .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().text_color(t.foreground).child(a.space_name || label(a)))
           .when(st === "working", (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
           .child(div().flex_none().text_size(loud ? 14 : 13).font_medium().text_color(loud ? color : t.dim).child(duration(now - this.since(a), loud))))
-        .when(Boolean(what), (el) => el.child(div().mt(6).pl(29).min_w(0).truncate().text_size(14).text_color(t.muted).child(what)));
+        .when(Boolean(what), (el) => el.child(div().mt(6).pl(29).min_w(0).truncate().text_size(14).text_color(t.muted).child(what)))
+        .when(Boolean(reading?.active), (el) => el.child(v_flex().mt(6).pl(29).min_w(0).gap(3)
+          .child(div().text_size(11).text_color(waitingOnSubagents ? t.working : t.dim).child(waitingOnSubagents
+            ? `Waiting on ${reading.active} ${reading.active === 1 ? "subagent" : "subagents"}`
+            : `Active: ${reading.active}`))
+          .children(items.map(({ name, state, step }) => v_flex().min_w(0)
+            .child(h_flex().gap(5).items_center()
+              .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.foreground).child(name || "Subagent"))
+              .child(div().flex_none().text_size(11).text_color(t.muted).child(state)))
+            .when(Boolean(step), (row) => row.child(div().min_w(0).truncate().text_size(11).text_color(t.dim).tooltip(step).child(step)))))
+          .when(reading.active > items.length, (el) => el.child(div().text_size(11).text_color(t.dim).child(`+${reading.active - items.length} more`)))));
     };
     const zoneRows = () => {
       const rows = [];
@@ -511,6 +546,7 @@ export default class Agents extends View {
             .items_center()
             .justify_between()
             .child(div().text_size(13.5).font_medium().text_color(t.dim).child("Agents"))
+            .when(Boolean(activityScan?.message), (el) => el.child(div().text_size(11).text_color(t.dim).child(activityScan.message)))
             .child(
               div()
                 .id("ag-sort")
