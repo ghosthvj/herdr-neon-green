@@ -287,7 +287,10 @@ export default class Agents extends View {
     if (this.activityScan) this.syncPublishedActivity(scanTarget);
     const activityScan = !collapsed && sort.id === "zones" ? this.activityScan : null;
     // A matched nested session owns its own subagent rows, never its Herdr parent's card.
-    list = list.filter((a) => a.pinned || !nested.has(a.address) || Boolean(activityScan?.result?.[a.address]?.active));
+    list = list.filter((a) => {
+      const reading = activityScan?.result?.[a.address];
+      return a.pinned || !nested.has(a.address) || Boolean(reading?.active || reading?.context?.attention);
+    });
     const tabCounts = new Map();
     for (const a of list) tabCounts.set(a.tab, (tabCounts.get(a.tab) ?? 0) + 1);
     const byPriority = sort.id === "priority";
@@ -297,12 +300,19 @@ export default class Agents extends View {
     const pinned = list.filter((a) => a.pinned);
     const rest = list.filter((a) => !a.pinned);
     list = [...pinned, ...rest];
-    // Zones: what needs you first, then what works, then the quiet rest.
+    // Zones choose exactly one group per session: attention, working/waiting, or quiet.
+    const attention = (a) => {
+      const kind = activityScan?.result?.[a.address]?.context?.attention;
+      return kind === "question" ? "Question pending" : kind === "approval" ? "Approval pending" : null;
+    };
     const waiting = (a) => (a.status === "idle" || a.status === "done") &&
       (activityScan?.result?.[a.address]?.active ?? 0) > 0;
-    const zoneBlocked = list.filter((a) => a.status === "blocked");
-    const zoneWorking = list.filter((a) => a.status === "working" || waiting(a));
-    const zoneQuiet = list.filter((a) => a.status !== "blocked" && a.status !== "working" && !waiting(a));
+    const zoneBlocked = [], zoneWorking = [], zoneQuiet = [];
+    for (const a of list) {
+      if (a.status === "blocked" || attention(a)) zoneBlocked.push(a);
+      else if (a.status === "working" || waiting(a)) zoneWorking.push(a);
+      else zoneQuiet.push(a);
+    }
     const zoneList = sort.id === "zones" ? [...zoneBlocked, ...zoneWorking, ...zoneQuiet] : list;
     setAgentOrder(zoneList.map((a) => a.address));
 
@@ -484,8 +494,9 @@ export default class Agents extends View {
       .child(div().text_size(13).font_semibold().text_color(color).child(text.toUpperCase()))
       .child(div().text_size(13).text_color(t.dim).child(String(count)));
     const card = (a) => {
-      const st = a.status ?? "idle";
-      const waitingOnSubagents = waiting(a);
+      const attentionLabel = attention(a);
+      const st = attentionLabel ? "blocked" : a.status ?? "idle";
+      const waitingOnSubagents = !attentionLabel && waiting(a);
       const color = (waitingOnSubagents ? t.working : t[st]) ?? t.dim;
       const loud = st === "working" || st === "blocked";
       const pic = agentIcon(a, 22, a.focused ? t.foreground : t.muted, all);
@@ -507,6 +518,7 @@ export default class Agents extends View {
           .when(st === "working", (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
           .child(div().flex_none().text_size(loud ? 14 : 13).font_medium().text_color(loud ? color : t.dim).child(duration(now - this.since(a), loud))))
         .when(Boolean(what), (el) => el.child(div().mt(6).pl(29).min_w(0).truncate().text_size(14).text_color(t.muted).child(what)))
+        .when(Boolean(attentionLabel), (el) => el.child(div().mt(6).pl(29).text_size(11).text_color(t.blocked).child(attentionLabel)))
         .when(Boolean(reading?.active), (el) => el.child(v_flex().mt(6).pl(29).min_w(0).gap(3)
           .child(div().text_size(11).text_color(waitingOnSubagents ? t.working : t.dim).child(waitingOnSubagents
             ? `Waiting on ${reading.active} ${reading.active === 1 ? "subagent" : "subagents"}`

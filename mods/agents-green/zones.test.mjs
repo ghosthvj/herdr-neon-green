@@ -56,7 +56,9 @@ function setup(status, execute) {
     publication: () => values.get('neon.activity.v1') };
 }
 
-const reply = count => ({ code: 0, stdout: JSON.stringify([{ terminal: 0, active: count, items: [] }]) });
+const reply = (active, attention = null) => ({ code: 0, stdout: JSON.stringify([{
+  terminal: 0, active, items: [], context: { attention, todos: { done: 0, total: 0 }, jobs: { running: 0, recent: 0 } },
+}]) });
 
 async function zones(status, counts) {
   let count = 0;
@@ -124,4 +126,26 @@ test('the same reader supplies Activity outside Zones only while the panel is op
   await view.tick();
   assert.equal(calls, 1);
   assert.equal(view.publication(), null);
+});
+
+
+test('known attention moves the existing card to NEEDS YOU and clears when answered', async () => {
+  let attention = 'question';
+  const view = setup('idle', async () => reply(1, attention));
+  for (const [kind, label] of [['question', 'Question pending'], ['approval', 'Approval pending']]) {
+    attention = kind;
+    await view.tick();
+    const frame = view.render();
+    assert.ok(strings(frame).includes('NEEDS YOU'));
+    assert.ok(!strings(frame).includes('NOW'));
+    const list = find(frame, 'ag-list');
+    assert.equal(list.contents.filter(child => child.key === `zone-${view.address}`).length, 1);
+    assert.ok(strings(find(list, `zone-${view.address}`)).includes(label));
+  }
+  attention = null;
+  await view.tick();
+  const frame = strings(view.render());
+  assert.ok(frame.includes('NOW'));
+  assert.ok(frame.includes('Waiting on 1 subagent'));
+  assert.ok(!frame.includes('NEEDS YOU'));
 });
