@@ -3,6 +3,7 @@ const allowedSteps = new Set(['', 'queued', 'starting', 'running', 'waiting', 'w
   'read', 'grep', 'find', 'ls', 'bash', 'edit', 'write', 'web_search', 'fetch_content',
   'codegraph', 'codemode', 'todo', 'subagent_run', 'subagent_status']);
 const scanLimit = 'Subagent scan limit reached';
+export const ACTIVITY_KEY = 'neon.activity.v1';
 
 export const PROGRAM = String.raw`import os, stat, json, re, sys, time, unicodedata
 from contextlib import ExitStack, contextmanager
@@ -139,7 +140,7 @@ def session_entry(path, desktop, sessions, name):
             return None
     except (ProcessLookupError, FileNotFoundError):
         return None
-    return identity, data.get('agents', {}) if multi else data['agents']
+    return identity, data
 
 def read_sessions(path):
     with ExitStack() as stack:
@@ -164,7 +165,20 @@ def read_sessions(path):
                 if not multi:
                     raise
 
-def project(agents, terminal):
+def context_of(data):
+    todo = (data.get('todo') or {}).get('progress') or {}
+    jobs = data.get('jobs') or {}
+    question = (data.get('pendingQuestion') or {}).get('kind')
+    bounded = lambda value: min(10000, value) if type(value) is int and value >= 0 else 0
+    total = bounded(todo.get('total'))
+    return {
+        'attention': 'approval' if question == 'consent' else 'question' if question in ('choice', 'questionnaire', 'prompt') else None,
+        'todos': {'done': min(total, bounded(todo.get('done'))), 'total': total},
+        'jobs': {key: min(10000, len(jobs[key])) if isinstance(jobs.get(key), list) else 0 for key in ('running', 'recent')},
+    }
+
+def project(data, terminal):
+    agents = data.get('agents', {}) if multi else data['agents']
     if multi and agents is None:
         agents = {'active': 0, 'items': []}
     count = agents['active']
@@ -186,6 +200,8 @@ def project(agents, terminal):
     reply = {'active': count, 'items': items}
     if terminal is not None:
         reply['terminal'] = terminal
+    if multi:
+        reply['context'] = context_of(data)
     return reply
 
 def main():
@@ -198,7 +214,7 @@ def main():
     collisions = set()
     for path in agent_roots():
         try:
-            for identity, agents in read_sessions(path):
+            for identity, data in read_sessions(path):
                 terminal = match_terminal(identity) if cards is not None else None
                 if multi:
                     if terminal is None:
@@ -209,11 +225,11 @@ def main():
                     # Reserve the card before looking at the feed's optional payload.
                     matched[terminal] = None
                     try:
-                        matched[terminal] = project(agents, terminal)
+                        matched[terminal] = project(data, terminal)
                     except (ValueError, KeyError, IndexError, AttributeError, TypeError):
                         pass
                     continue
-                item = None if cards is not None and terminal is None else project(agents, terminal)
+                item = None if cards is not None and terminal is None else project(data, terminal)
                 live.append('unmatched' if item is None else json.dumps(item, ensure_ascii=False) if details else item)
                 if len(live) > 1:
                     return 'ambiguous'
@@ -236,8 +252,20 @@ const activeStates = new Set(['queued', 'running', 'waiting']);
 const plainText = (value, limit) => typeof value === 'string' && value.length <= limit * 2 &&
   Array.from(value).length <= limit && !/\p{C}/u.test(value);
 
+const count = value => Number.isInteger(value) && value >= 0 && value <= 10000;
+const exact = (record, keys) => record && typeof record === 'object' && !Array.isArray(record) &&
+  Object.keys(record).length === keys.length && keys.every(key => Object.hasOwn(record, key));
+
+function validContext(context) {
+  return exact(context, ['attention', 'todos', 'jobs']) && [null, 'question', 'approval'].includes(context.attention) &&
+    exact(context.todos, ['done', 'total']) && count(context.todos.done) && count(context.todos.total) && context.todos.done <= context.todos.total &&
+    exact(context.jobs, ['running', 'recent']) && count(context.jobs.running) && count(context.jobs.recent);
+}
+
 function validDetails(data, cards, multi = false) {
-  return data && Object.keys(data).length === (cards ? 3 : 2) &&
+  const hasContext = multi && data && Object.hasOwn(data, 'context');
+  return data && Object.keys(data).length === (cards ? 3 : 2) + Number(Boolean(hasContext)) &&
+    (!hasContext || validContext(data.context)) &&
     (!cards || (Number.isInteger(data.terminal) && data.terminal >= 0 && data.terminal < cards.length)) &&
     Number.isInteger(data.active) && data.active >= 0 && data.active <= 1000000 &&
     Array.isArray(data.items) && data.items.length <= Math.min(data.active, 16) &&
@@ -335,4 +363,19 @@ export async function refreshActivity(state, getTarget, exec) {
     state.message = message;
     return changed;
   } finally { state.pending = false; }
+}
+
+
+// Herdr persists shared values. Keep only counters, static tags and built-in names.
+const publicNames = new Set(['gentle-ai-explore', 'gentle-ai-worker', 'gentle-ai-verify']);
+
+export function publishActivity(state, target, read, write) {
+  const sessions = Object.fromEntries((target?.cards ?? []).flatMap(([address, pids]) => {
+    const record = state.key === JSON.stringify(target) ? state.result?.[address] : null;
+    if (!record) return [];
+    const items = record.items.map(({ name, state, step }) => ({ name: publicNames.has(name) ? name : 'Subagent', state, step }));
+    return [[address, { pids, active: record.active, items, ...record.context }]];
+  }));
+  const value = Object.keys(sessions).length ? { machine: target.on, sessions } : null;
+  if (JSON.stringify(read(ACTIVITY_KEY) ?? null) !== JSON.stringify(value)) write(ACTIVITY_KEY, value);
 }

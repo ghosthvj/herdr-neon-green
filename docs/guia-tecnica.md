@@ -378,7 +378,7 @@ Con la barra lateral expandida, `agents-green` consulta cada dos segundos los fe
 
 - **Perfiles habituales:** `~/.gentle-shell/agent` y `~/.pi/agent`, en la máquina remota. También funciona el perfil aislado de la prueba.
 - **Perfiles personalizados:** agrega sus rutas bajo el directorio personal a `~/.config/herdr-app/gentle-shell-roots.json` **en la máquina remota**. Por ejemplo: `["~/perfiles/gentle-trabajo"]`. Un perfil definido mediante `GENTLE_PI_AGENT_HOME` o `PI_CODING_AGENT_DIR` también se reconoce si el proceso remoto de Herdr hereda la variable.
-- **Qué se muestra:** nombre, estado y pasos reconocidos. No se envían preguntas, errores de herramientas ni el snapshot completo a la aplicación.
+- **Qué se muestra:** nombre, estado y pasos reconocidos. No se envían preguntas, errores de herramientas ni el snapshot completo a la aplicación. Para otros mods, el lector comparte una proyección reducida: recuentos de tareas y jobs, tipo de atención y estados. El almacenamiento compartido de Herdr es persistente, así que no guarda títulos, comandos ni nombres personalizados de subagentes.
 
 Se requiere Python 3 en `/usr/bin/python3` y una sesión interactiva que publique el feed de escritorio de Gentle Shell. La detección no consulta otras máquinas en paralelo ni muestra filas para asociaciones ambiguas. Si hay más de 32 terminales candidatos o más de 64 entradas en la carpeta de snapshots de un perfil, el panel muestra **Subagent scan limit reached** en lugar de presentar resultados incompletos.
 

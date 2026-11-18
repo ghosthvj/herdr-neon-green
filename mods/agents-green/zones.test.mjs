@@ -28,30 +28,40 @@ const node = () => {
 const strings = item => typeof item === 'string' ? [item] : item?.contents?.flatMap(strings) ?? [];
 const find = (item, id) => item?.key === id ? item : item?.contents?.map(child => find(child, id)).find(Boolean);
 
-async function zones(status, counts) {
+function setup(status, execute) {
   const address = 'debian/t1';
   const agent = { address, status, tab: 'tab1', pane: 'pane1', space_name: 'project', program: { name: 'gentle-shell' } };
   const terminal = { ...agent, state: 'live', pid: 10 };
-  let count = 0, tick, pending;
+  let tick, pending, sort = "zones";
+  const values = new Map();
   const fake = {
     View: class {}, div: node, image: node, svg: node, v_flex: node, h_flex: node,
     agents: () => [agent], terminals: () => [terminal], panes: () => [], focused: () => null,
     spaces: () => [{ active: true, machine: 'debian', tabs: [] }],
-    exec: async () => ({ code: 0, stdout: JSON.stringify([{ terminal: 0, active: count, items: [] }]) }),
+    exec: execute,
     run() {}, theme: () => ({ working: '#123456', idle: '#555555', blocked: '#ff8800' }),
-    shared: () => 'zones', setShared() {}, setAgentOrder() {}, openOverlay() {}, closeOverlay() {},
+    shared: key => key === 'agents.sort' ? sort : values.get(key),
+    setShared: (key, value) => values.set(key, value), setAgentOrder() {}, openOverlay() {}, closeOverlay() {},
     props: () => ({}), window() {}, layout: () => ({ id: 'sidebar', size: { px: 268 } }),
   };
   const View = makeView(fake, { getItem: () => null, removeItem() {}, setItem() {} });
   const cx = { timer: { every(ms, cb) { if (ms === 2000) tick = () => cb(cx); } }, spawn(cb) { pending = cb(cx); }, notify() {} };
   const view = new View();
   view.init({}, cx);
+  return { tick: () => { tick(); return pending; }, render: () => view.render(cx), address,
+    setSort: value => { sort = value; }, publication: () => values.get('neon.activity.v1') };
+}
+
+const reply = count => ({ code: 0, stdout: JSON.stringify([{ terminal: 0, active: count, items: [] }]) });
+
+async function zones(status, counts) {
+  let count = 0;
+  const view = setup(status, async () => reply(count));
   const frames = [];
   for (count of counts) {
-    tick();
-    await pending;
-    const frame = view.render(cx);
-    frames.push({ all: strings(frame), card: strings(find(frame, `zone-${address}`)) });
+    await view.tick();
+    const frame = view.render();
+    frames.push({ all: strings(frame), card: strings(find(frame, `zone-${view.address}`)) });
   }
   return frames;
 }
@@ -74,4 +84,22 @@ test('native working and blocked states retain precedence over background subage
     assert.ok(frame.card.includes('Active: 1'));
     assert.ok(!frame.card.some(text => text.startsWith('Waiting on')));
   }
+});
+
+
+test('leaving Zones clears the shared value before the outstanding poll returns', async () => {
+  let settle, calls = 0;
+  const view = setup('idle', () => ++calls === 1 ? Promise.resolve(reply(1)) : new Promise(resolve => { settle = resolve; }));
+  await view.tick();
+  assert.equal(view.publication()?.sessions[view.address]?.active, 1);
+  const pending = view.tick();
+  view.setSort('grouped');
+  view.render();
+  assert.equal(view.publication(), null);
+  view.setSort('zones');
+  view.render();
+  assert.equal(view.publication(), null);
+  settle(reply(2));
+  await pending;
+  assert.equal(view.publication(), null);
 });

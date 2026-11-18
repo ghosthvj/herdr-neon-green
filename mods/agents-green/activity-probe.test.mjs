@@ -215,6 +215,9 @@ test('standard and custom roots return separate live feeds without private step 
       await writeFile(join(parent, 'sessions', `${id}.json`), JSON.stringify({
         schema: 'gentle-shell.desktop-feed/v1', identity: { pid, agentDir: root },
         agents: { active: 1, items: [{ name, state: 'running', step }] },
+        todo: { progress: { done: 1, total: 3 }, items: [{ title: 'Private task' }] },
+        jobs: { running: [{ label: 'Private command' }], recent: [] },
+        pendingQuestion: { kind: 'consent', question: 'Private question' },
       }), { mode: 0o600 });
     };
     const verify = expected => {
@@ -223,11 +226,20 @@ test('standard and custom roots return separate live feeds without private step 
       assert.equal(result.stderr, '');
       assert.deepEqual(JSON.parse(result.stdout), expected);
     };
-    const first = { terminal: 0, active: 1, items: [{ name: 'first', state: 'running', step: 'starting' }] };
-    const second = { terminal: 1, active: 1, items: [{ name: 'second', state: 'running', step: '' }] };
+    const context = { attention: 'approval', todos: { done: 1, total: 3 }, jobs: { running: 1, recent: 0 } };
+    const first = { terminal: 0, active: 1, items: [{ name: 'first', state: 'running', step: 'starting' }], context };
+    const second = { terminal: 1, active: 1, items: [{ name: 'second', state: 'running', step: '' }], context };
     await add(bundle, 'one', process.pid, 'first', 'starting');
     await add(linked, 'two', process.ppid, 'second', 'error: private diagnostic');
     verify([first, second]);
+    const firstPath = join(bundle, 'desktop', 'sessions', 'one.json');
+    const original = await readFile(firstPath, 'utf8');
+    await writeFile(firstPath, JSON.stringify({ ...JSON.parse(original),
+      pendingQuestion: { kind: 'questionnaire', question: 'Never publish this' },
+      todo: { progress: { done: 999999, total: 900000 } },
+    }));
+    verify([{ ...first, context: { ...context, attention: 'question', todos: { done: 10000, total: 10000 } } }, second]);
+    await writeFile(firstPath, original);
     await add(custom, 'custom', process.pid, 'custom', 'grep');
     const config = join(home, '.config', 'herdr-app');
     await mkdir(config, { recursive: true, mode: 0o700 });
@@ -238,7 +250,7 @@ test('standard and custom roots return separate live feeds without private step 
       identity: { pid: process.pid, agentDir: bundle }, agents: {} }));
     verify([second]); // An invalid payload does not erase a validated parent identity.
     await rm(one);
-    verify([{ terminal: 0, active: 1, items: [{ name: 'custom', state: 'running', step: 'grep' }] }, second]);
+    verify([{ terminal: 0, active: 1, items: [{ name: 'custom', state: 'running', step: 'grep' }], context }, second]);
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 

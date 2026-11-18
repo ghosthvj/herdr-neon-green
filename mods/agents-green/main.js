@@ -3,7 +3,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, exec, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "herdr";
-import { autoTargets, refreshActivity, syncActivityTarget } from "./activity-probe.js";
+import { ACTIVITY_KEY, autoTargets, publishActivity, refreshActivity, syncActivityTarget } from "./activity-probe.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -104,10 +104,15 @@ export default class Agents extends View {
     if (!this.pendingPins.length) localStorage.removeItem("pins");
     this.migratingPins = new Set();
     this.activityScan = {};
+    if (shared(ACTIVITY_KEY) != null) setShared(ACTIVITY_KEY, null);
     cx.timer.every(2000, (cx) => {
+      const cleared = this.syncPublishedActivity(this.activityTarget());
+      if (cleared) cx.notify();
       if (this.activityScan.pending) return;
       cx.spawn(async (cx) => {
-        if (await refreshActivity(this.activityScan, () => this.activityTarget(), exec)) cx.notify();
+        const changed = await refreshActivity(this.activityScan, () => this.activityTarget(), exec);
+        publishActivity(this.activityScan, this.activityTarget(), shared, setShared);
+        if (changed) cx.notify();
       });
     });
     cx.timer.every(30000, (cx) => cx.notify());
@@ -193,6 +198,13 @@ export default class Agents extends View {
     run("terminal.peek", { terminal: addr });
   }
 
+  syncPublishedActivity(target) {
+    const generation = this.activityScan.generation;
+    const cleared = syncActivityTarget(this.activityScan, target);
+    if (this.activityScan.generation !== generation) publishActivity(this.activityScan, target, shared, setShared);
+    return cleared;
+  }
+
   activityTarget() {
     if (narrow() || sortOf().id !== "zones") return null;
     const on = spaces().find((s) => s.active)?.machine;
@@ -269,7 +281,7 @@ export default class Agents extends View {
     // it, it gets no row of its own, unless it's pinned.
     const nested = new Set(collapsed ? [] : list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));
     const scanTarget = !collapsed && sort.id === "zones" ? this.activityTarget() : null;
-    if (this.activityScan) syncActivityTarget(this.activityScan, scanTarget);
+    if (this.activityScan) this.syncPublishedActivity(scanTarget);
     const activityScan = this.activityScan;
     // A matched nested session owns its own subagent rows, never its Herdr parent's card.
     list = list.filter((a) => a.pinned || !nested.has(a.address) || Boolean(activityScan?.result?.[a.address]?.active));
