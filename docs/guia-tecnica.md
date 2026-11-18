@@ -386,6 +386,26 @@ Se requiere Python 3 en `/usr/bin/python3` y una sesión interactiva que publiqu
 
 Abre **Activity** junto a **Files / Changes / Issues** y enfoca un terminal remoto de Gentle Shell. La pestaña muestra sus subagentes activos, el avance de tareas y los recuentos de jobs en ejecución y recientes. No ejecuta comandos ni permite responder preguntas: reutiliza el lector de **Agents**, que también se activa cuando **Activity** está visible fuera de `Zones`. Si cambias el foco, no muestra el resultado del terminal anterior.
 
+#### Instalar y verificar `Activity` en Windows
+
+Desde `feat/gentle-activity-inspector`, copia estos archivos a `%USERPROFILE%\.config\herdr-app`, conservando sus rutas. Antes, guarda una copia de los archivos instalados que vas a reemplazar.
+
+| Ruta | Archivos |
+|---|---|
+| `layouts/` | `my-green.json` |
+| `mods/agents-green/` | `main.js`, `activity-probe.js` |
+| `mods/tabs-green/` | `main.js` |
+| `mods/activity-green/` | `main.js`, `model.js`, `mod.json`, `activity.svg` |
+
+Vuelve a cargar `my-green` y selecciona el espacio de la máquina Debian en **Add machine**:
+
+1. Abre **Activity** y cambia el foco entre dos sesiones de Gentle Shell: el panel debe seguir la sesión enfocada. Comprueba que **Files**, **Changes** e **Issues** siguen abriendo y cerrando normalmente.
+2. En `Zones`, deja que el turno principal termine mientras sigue activo un subagente. Comprueba que la tarjeta permanece en **NOW**, muestra **Waiting on 1 subagent** y vuelve a **IDLE** cuando termina el subagente.
+3. Haz que una sesión muestre una pregunta controlada. La tarjeta debe pasar a **NEEDS YOU** sin mostrar el texto de la pregunta y salir de esa zona al responder, salvo que siga bloqueada por otro motivo.
+4. Fuera de `Zones`, abre y cierra **Activity**. Debe actualizarse mientras está abierto y volver a mostrar solo la sesión enfocada al reabrirlo.
+
+No se incluyeron estos cambios en `refresh-mod-clones.py`: si regeneras `agents-green` o `tabs-green`, vuelve a copiar los archivos correspondientes de esta rama antes de probar.
+
 #### La segunda línea de cada tarjeta
 
 Cascada `rama → tab nombrado → nada`, y la máquina **sólo** cuando hay agentes en más de una:
