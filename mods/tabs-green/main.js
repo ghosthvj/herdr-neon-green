@@ -87,10 +87,11 @@ export default class Tabs extends View {
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
     const panel = find(root, "panel"), body = find(root, "panel-body");
-    const enabled = shared("workspace.panels") ?? ["files", "changes"];
-  // The Issues panel lives in our layout; toggling it needs it in this list, and gating on
-  // the layout keeps shared.json untouched.
-  if (find(root, "issues") && !enabled.includes("issues")) enabled.push("issues");
+    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"])];
+    // Layout-owned panels do not mutate Herdr's workspace preferences.
+    for (const id of ["issues", "activity"]) {
+      if (find(root, id) && !enabled.includes(id)) enabled.push(id);
+    }
     this.syncPanel(space, panel, body, enabled);
     const panelButton = (id, label, icon) => {
       const on = panel && !panel.hidden && body?.active === id;
@@ -112,6 +113,7 @@ export default class Tabs extends View {
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
       .when(Boolean(find(root, "issues")), el => el.child(panelButton("issues", "Issues", "mods/tabs-green/issues.svg")))
+      .when(Boolean(find(root, "activity")), el => el.child(panelButton("activity", "Activity", "mods/activity-green/activity.svg")))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/tabs/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
         .child(button("close-window", w.platform === "windows" ? svg("mods/tabs/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));

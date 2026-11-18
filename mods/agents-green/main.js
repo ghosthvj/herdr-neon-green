@@ -206,7 +206,10 @@ export default class Agents extends View {
   }
 
   activityTarget() {
-    if (narrow() || sortOf().id !== "zones") return null;
+    const root = layout();
+    const panel = find(root, "panel");
+    const activityVisible = panel && !panel.hidden && find(root, "panel-body")?.active === "activity";
+    if (!activityVisible && (narrow() || sortOf().id !== "zones")) return null;
     const on = spaces().find((s) => s.active)?.machine;
     if (!on) return null;
     const all = terminals();
@@ -280,9 +283,9 @@ export default class Agents extends View {
     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
     // it, it gets no row of its own, unless it's pinned.
     const nested = new Set(collapsed ? [] : list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));
-    const scanTarget = !collapsed && sort.id === "zones" ? this.activityTarget() : null;
+    const scanTarget = this.activityTarget();
     if (this.activityScan) this.syncPublishedActivity(scanTarget);
-    const activityScan = this.activityScan;
+    const activityScan = !collapsed && sort.id === "zones" ? this.activityScan : null;
     // A matched nested session owns its own subagent rows, never its Herdr parent's card.
     list = list.filter((a) => a.pinned || !nested.has(a.address) || Boolean(activityScan?.result?.[a.address]?.active));
     const tabCounts = new Map();

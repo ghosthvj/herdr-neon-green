@@ -382,6 +382,10 @@ Con la barra lateral expandida, `agents-green` consulta cada dos segundos los fe
 
 Se requiere Python 3 en `/usr/bin/python3` y una sesión interactiva que publique el feed de escritorio de Gentle Shell. La detección no consulta otras máquinas en paralelo ni muestra filas para asociaciones ambiguas. Si hay más de 32 terminales candidatos o más de 64 entradas en la carpeta de snapshots de un perfil, el panel muestra **Subagent scan limit reached** en lugar de presentar resultados incompletos.
 
+#### Inspeccionar la sesión enfocada en `Activity`
+
+Abre **Activity** junto a **Files / Changes / Issues** y enfoca un terminal remoto de Gentle Shell. La pestaña muestra sus subagentes activos, el avance de tareas y los recuentos de jobs en ejecución y recientes. No ejecuta comandos ni permite responder preguntas: reutiliza el lector de **Agents**, que también se activa cuando **Activity** está visible fuera de `Zones`. Si cambias el foco, no muestra el resultado del terminal anterior.
+
 #### La segunda línea de cada tarjeta
 
 Cascada `rama → tab nombrado → nada`, y la máquina **sólo** cuando hay agentes en más de una:

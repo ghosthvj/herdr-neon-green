@@ -147,6 +147,13 @@
                       "content": {
                         "mod": "issues"
                       }
+                    },
+                    {
+                      "id": "activity",
+                      "type": "block",
+                      "content": {
+                        "mod": "activity-green"
+                      }
                     }
                   ],
                   "active": "files"

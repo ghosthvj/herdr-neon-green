@@ -32,7 +32,7 @@ function setup(status, execute) {
   const address = 'debian/t1';
   const agent = { address, status, tab: 'tab1', pane: 'pane1', space_name: 'project', program: { name: 'gentle-shell' } };
   const terminal = { ...agent, state: 'live', pid: 10 };
-  let tick, pending, sort = "zones";
+  let tick, pending, sort = "zones", activityVisible = false;
   const values = new Map();
   const fake = {
     View: class {}, div: node, image: node, svg: node, v_flex: node, h_flex: node,
@@ -42,14 +42,18 @@ function setup(status, execute) {
     run() {}, theme: () => ({ working: '#123456', idle: '#555555', blocked: '#ff8800' }),
     shared: key => key === 'agents.sort' ? sort : values.get(key),
     setShared: (key, value) => values.set(key, value), setAgentOrder() {}, openOverlay() {}, closeOverlay() {},
-    props: () => ({}), window() {}, layout: () => ({ id: 'sidebar', size: { px: 268 } }),
+    props: () => ({}), window() {}, layout: () => ({ id: 'root', children: [
+      { id: 'sidebar', size: { px: 268 } },
+      { id: 'panel', hidden: !activityVisible, children: [{ id: 'panel-body', active: 'activity' }] },
+    ] }),
   };
   const View = makeView(fake, { getItem: () => null, removeItem() {}, setItem() {} });
   const cx = { timer: { every(ms, cb) { if (ms === 2000) tick = () => cb(cx); } }, spawn(cb) { pending = cb(cx); }, notify() {} };
   const view = new View();
   view.init({}, cx);
   return { tick: () => { tick(); return pending; }, render: () => view.render(cx), address,
-    setSort: value => { sort = value; }, publication: () => values.get('neon.activity.v1') };
+    setSort: value => { sort = value; }, showActivity: value => { activityVisible = value; },
+    publication: () => values.get('neon.activity.v1') };
 }
 
 const reply = count => ({ code: 0, stdout: JSON.stringify([{ terminal: 0, active: count, items: [] }]) });
@@ -101,5 +105,23 @@ test('leaving Zones clears the shared value before the outstanding poll returns'
   assert.equal(view.publication(), null);
   settle(reply(2));
   await pending;
+  assert.equal(view.publication(), null);
+});
+
+
+test('the same reader supplies Activity outside Zones only while the panel is open', async () => {
+  let calls = 0;
+  const view = setup('idle', async () => { calls++; return reply(1); });
+  view.setSort('grouped');
+  await view.tick();
+  assert.equal(calls, 0);
+  view.showActivity(true);
+  await view.tick();
+  assert.equal(calls, 1);
+  assert.equal(view.publication()?.sessions[view.address].active, 1);
+  view.showActivity(false);
+  view.render();
+  await view.tick();
+  assert.equal(calls, 1);
   assert.equal(view.publication(), null);
 });

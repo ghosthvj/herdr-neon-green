@@ -10,7 +10,7 @@ Continue the agreed Gentle Shell activity roadmap. Keep the Windows Herdr App �
 
 ## Tasks
 
-- **T1** — S1–S3. Share a single remote read across Agents and Activity, publish only a bounded read-only projection, and prevent stale/mismatched sessions from being displayed. Route: reader/publisher + tests; Risk 2 and 4; commit pending.
+- **T1** — S1–S3. Share a single remote read across Agents and Activity, publish only a bounded read-only projection, and prevent stale/mismatched sessions from being displayed. Route: reader/publisher + tests; Risk 2 and 4; `9d9ace0` (15 local tests; independently verified projection and invalidation).
 - **T2** — S1. Add an Activity tab beside Files / Changes / Issues following the focused session with subagents, tasks and jobs; no remote execution inside the tab. Route: layout, tabs, mod and tests; commit pending.
 - **T3** — S1–S3. Surface actionable attention in the existing Needs you zone without exposing the question or duplicating cards; preserve native blocked precedence. Route: Zones and tests; commit pending.
 - **T4** — S1. Verify the combined behavior locally, document installation and the Windows → Debian smoke test. Route: structural/integration checks; Windows validation requires the user's client; commit pending.
