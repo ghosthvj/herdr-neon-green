@@ -447,3 +447,50 @@ class RefreshCanonical(unittest.TestCase):
             self.assertEqual((repeat.returncode, repeat.stderr), (0, ''), repeat.stdout)
             self.assertIn('refreshed       0', repeat.stdout)
             self.assertFalse((home / 'mod-backups').exists())
+
+
+    def test_generated_files_survive_a_rewrite_without_backups(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            self.prepare_activity_layout(home)
+            flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+            self.assertEqual(self.run_refresh(home, *flags).returncode, 0)
+            stubs = {home / 'mods/tabs-green/herdr.d.ts': b'// stub\r\n// no final newline',
+                     home / 'mods/agents-green/gpui-kit.d.ts': b'{"agents":true}',
+                     home / 'mods/activity-green/jsconfig.json': b''}
+            for path, data in stubs.items():
+                path.write_bytes(data)
+            expected = {path: path.read_bytes() for path in stubs}
+            for mod in ('tabs', 'agents'):
+                source = home / 'mods' / mod / 'main.js'
+                source.write_bytes(source.read_bytes() + b'\n// upstream addition\n')
+            (home / 'mods/activity-green/main.js').write_bytes(b'// locally edited\n')
+            applied = self.run_refresh(home, *flags, '--no-backup')
+            self.assertEqual((applied.returncode, applied.stderr), (0, ''), applied.stdout)
+            self.assertIn('refreshed       3', applied.stdout)
+            self.assertNotIn('previous kept', applied.stdout)
+            self.assertEqual({path: path.read_bytes() for path in stubs}, expected)
+            self.assertFalse((home / 'mod-backups').exists())
+
+    def test_refusal_ignores_generated_but_names_other_extra_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            self.prepare_activity_layout(home)
+            flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+            self.assertEqual(self.run_refresh(home, *flags).returncode, 0)
+            (home / 'mods/tabs-green/herdr.d.ts').write_bytes(b'// stub\r\n')
+            (home / 'mods/tabs-green/notes.txt').write_bytes(b'mine\n')
+            (home / 'mods/tabs-green/nested').mkdir()
+            (home / 'mods/tabs-green/nested/extra.js').write_bytes(b'nested\n')
+            source = home / 'mods/tabs/main.js'
+            source.write_bytes(source.read_bytes() + b'\n// upstream addition\n')
+            def snapshot():
+                return {p.relative_to(home): (p.stat().st_ino, p.read_bytes() if p.is_file() else None)
+                        for p in home.rglob('*')}
+            before = snapshot()
+            result = self.run_refresh(home, *flags)
+            self.assertEqual((result.returncode, result.stderr), (1, ''), result.stdout)
+            self.assertIn('notes.txt', result.stdout)
+            self.assertIn('nested/extra.js', result.stdout)
+            self.assertNotIn('herdr.d.ts', result.stdout)
+            self.assertEqual(snapshot(), before)
