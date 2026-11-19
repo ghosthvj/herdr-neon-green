@@ -272,3 +272,32 @@ class RefreshCanonical(unittest.TestCase):
             self.assertTrue((home / 'mods/tabs-green/main.js').is_file())
             self.assertFalse((home / 'mods/activity-green').exists())
             self.assertFalse((home / 'mods/agents-green').exists())
+
+
+    def test_broken_installed_dependencies_are_refused_without_writes(self):
+        cases = (
+            ('agents-green/activity-probe.js', b'export {};\n', 'activity', 'requires Agents'),
+            ('activity-green/mod.json', b'{\n', 'tabs', 'requires Activity'),
+        )
+        for relative, payload, selection, diagnostic in cases:
+            with self.subTest(dependency=relative), tempfile.TemporaryDirectory() as directory:
+                home = Path(directory)
+                self.prepare_activity_layout(home)
+                setup = self.run_refresh(home, '--only', 'agents', '--only', 'activity')
+                self.assertEqual((setup.returncode, setup.stderr), (0, ''), setup.stdout)
+                if selection == 'activity':
+                    dest = home / 'mods/activity-green'
+                    for path in dest.iterdir():
+                        path.unlink()
+                    dest.rmdir()
+                (home / 'mods' / relative).write_bytes(payload)
+                def snapshot():
+                    return {p.relative_to(home): (p.stat().st_ino, p.stat().st_mtime_ns,
+                            p.read_bytes() if p.is_file() else None) for p in home.rglob('*')}
+                before = snapshot()
+                for flags in (('--dry-run',), ()):
+                    with self.subTest(flags=flags):
+                        result = self.run_refresh(home, '--only', selection, *flags)
+                        self.assertEqual((result.returncode, result.stderr), (1, ''), result.stdout)
+                        self.assertIn(diagnostic, result.stdout)
+                        self.assertEqual(snapshot(), before)

@@ -231,7 +231,7 @@ python refresh-mod-clones.py --only spaces  # uno solo (repetible)
 python refresh-mod-clones.py --only agents --only tabs --only activity --dry-run
 ```
 
-La ejecución completa incluye **Activity** si `layouts/my-green.json` ya referencia `activity-green`. Con `--only`, selecciona `activity` explícitamente cuando haga falta: el script no lo instala como efecto de `--only tabs`. Activity requiere un `agents-green` con el lector instalado o seleccionado en la misma ejecución. El script no agrega la pestaña a un layout que no la tenga ni modifica las preferencias o el enlace a **Better Files**.
+La ejecución completa incluye **Activity** si `layouts/my-green.json` ya referencia `activity-green`. Con `--only`, selecciona `activity` explícitamente cuando haga falta: el script no lo instala como efecto de `--only tabs`. Activity requiere un `agents-green` con el lector de este checkout, instalado o seleccionado en la misma ejecución. Si el paquete instalado no coincide con esta versión, incluye su destino en `--only` para actualizarlo de forma explícita. El script no agrega la pestaña a un layout que no la tenga ni modifica las preferencias o el enlace a **Better Files**.
 
 `--dry-run` valida las reglas, la sintaxis y los archivos que se perderían sin escribir en el home de Herdr. Al aplicar, un fallo de reemplazo restaura los clones de la misma ejecución; si la restauración también falla, el script informa dónde quedó la copia recuperable. Un clon que coincide en todos sus archivos no se vuelve a escribir. `--no-backup` no guarda copias después de una actualización exitosa, pero conserva los originales mientras se pueda necesitar restaurarlos.
 

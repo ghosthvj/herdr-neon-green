@@ -958,15 +958,33 @@ def installed_files(directory: Path, names: tuple[str, ...]) -> bool:
     )
 
 
+def matches_runtime_package(directory: Path, reference: Path, names: tuple[str, ...]) -> bool:
+    if not installed_files(directory, names):
+        return False
+    # A checkout can convert LF to CRLF on Windows. Other changes require an
+    # explicit refresh of the dependency instead of guessing its JS contract.
+    for name in names:
+        installed = (directory / name).read_bytes().replace(b"\r\n", b"\n")
+        expected = (reference / name).read_bytes().replace(b"\r\n", b"\n")
+        if installed != expected:
+            return False
+    return True
+
+
 def preflight_dependencies(home: Path, names: list[str], activity_visible: bool) -> None:
     mods = home / "mods"
-    if activity_visible and "tabs" in names and "activity" not in names and not installed_files(mods / "activity-green", ACTIVITY_FILES):
-        raise Refused("Tabs requires Activity for this layout; also select --only activity")
+    references = PROJECT_ROOT / "mods"
+    if activity_visible and "tabs" in names and "activity" not in names:
+        if not matches_runtime_package(mods / "activity-green", references / "activity-green", ACTIVITY_FILES):
+            raise Refused("Tabs requires Activity from this checkout; also select --only activity")
     if "activity" in names and "agents" not in names:
         agents = mods / "agents-green"
-        if (not installed_files(agents, ("main.js", "activity-probe.js"))
-                or 'from "./activity-probe.js"' not in read_raw(agents / "main.js")):
-            raise Refused("Activity requires Agents with the activity reader; also select --only agents")
+        helper = ("activity-probe.js",)
+        if installed_files(agents, ("main.js",)) and matches_runtime_package(agents, references / agents.name, helper):
+            main = read_raw(agents / "main.js")
+            if 'from "./activity-probe.js"' in main and 'publishActivity(' in main and syntax_ok(main)[0]:
+                return
+        raise Refused("Activity requires Agents with the activity reader from this checkout; also select --only agents")
 
 
 def main() -> int:
