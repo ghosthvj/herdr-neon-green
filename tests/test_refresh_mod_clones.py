@@ -183,6 +183,20 @@ class RefreshCanonical(unittest.TestCase):
             self.assertEqual((home / 'mods/agents-green/activity-probe.js').read_bytes(),
                              (self.root / 'mods/agents-green/activity-probe.js').read_bytes())
 
+    def test_overlay_preserves_unowned_mixed_line_endings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            source = home / 'mods/tabs/main.js'
+            source.parent.mkdir(parents=True)
+            base = (self.fixture / 'tabs.js').read_bytes().replace(b'\r\n', b'\n')
+            tail = b'\n// upstream LF marker\n// upstream CRLF marker\r\n'
+            source.write_bytes(base + tail)
+            result = self.run_refresh(home, '--only', 'tabs')
+            self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
+            clone = home / 'mods/tabs-green/main.js'
+            canonical = (self.root / 'mods/tabs-green/main.js').read_bytes().replace(b'\r\n', b'\n')
+            self.assertEqual(clone.read_bytes(), canonical + tail)
+
     def test_overlay_preserves_unowned_changes_and_refuses_drift_at_anchor(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)

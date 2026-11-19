@@ -550,9 +550,10 @@ def _text(value, eol: str) -> str:
     return value.replace("{{eol}}", eol)
 
 
-def apply_rules(text: str, rules: list[tuple[str, str, int]], name: str) -> tuple[str, list[str]]:
+def apply_rules(text: str, rules: list[tuple[str, str, int]], name: str, *, eol: str | None = None) -> tuple[str, list[str]]:
     report: list[str] = []
-    eol = "\r\n" if "\r\n" in text else "\n"
+    if eol is None:
+        eol = "\r\n" if "\r\n" in text else "\n"
     for search, replace, expected in rules:
         replace = _text(replace, eol)
         search = _text(search, eol)
@@ -642,7 +643,9 @@ CANONICAL_MODS = {"agents", "tabs"}
 
 
 def patch_base(original: str, name: str) -> tuple[str, list[str], dict[str, int], set[str]]:
-    text, report = apply_rules(original, RULES[name], name)
+    crlf = original.count("\r\n")
+    preferred = "\r\n" if crlf > original.count("\n") - crlf else "\n"
+    text, report = apply_rules(original, RULES[name], name, eol=preferred if name in CANONICAL_MODS else None)
     sizes, unknown = {}, set()
     if name in SIZE_MODS:
         text, sizes, unknown = bump_sizes(text)
@@ -657,24 +660,35 @@ def apply_canonical_overlay(text: str, name: str) -> tuple[str, int]:
     canonical = read_raw(PROJECT_ROOT / "mods" / f"{name}-green" / "main.js")
     normalize = lambda value: value.replace("\r\n", "\n")
     before, after = (normalize(value).splitlines(keepends=True) for value in (reference, canonical))
-    base = normalize(text)
+    raw = text.splitlines(keepends=True)
+    base = [normalize(line) for line in raw]
     edits = []
     cursor = 0
     for group in SequenceMatcher(None, before, after, autojunk=False).get_grouped_opcodes(2):
-        context = "".join(before[group[0][1]:group[-1][2]])
-        replacement = "".join(after[group[0][3]:group[-1][4]])
+        first, last = group[0][1], group[-1][2]
+        context = before[first:last]
         if not context:
             raise Refused(f"{name}: canonical overlay has no reference context")
-        matches = list(re.finditer(r"(?m)^" + re.escape(context), base))
-        if len(matches) != 1 or matches[0].start() < cursor:
+        matches = [i for i, line in enumerate(base) if line == context[0] and base[i:i + len(context)] == context]
+        if len(matches) != 1 or matches[0] < cursor:
             raise Refused(f"{name}: canonical overlay block {len(edits) + 1} needs one ordered match; "
                           f"found {len(matches)} (installed Herdr mod is incompatible)")
-        start, end = matches[0].span()
+        start = matches[0]
+        end = start + len(context)
+        replacement = []
+        for operation, a, b, c, d in group:
+            left, right = start + a - first, start + b - first
+            if operation == "equal":
+                replacement.extend(raw[left:right])
+                continue
+            nearby = raw[left:right] or raw[max(start, left - 1):left + 1]
+            eol = next(("\r\n" if line.endswith("\r\n") else "\n" for line in nearby if line.endswith("\n")), "\n")
+            replacement.extend(line.replace("\n", eol) for line in after[c:d])
         edits.append((start, end, replacement))
         cursor = end
     for start, end, replacement in reversed(edits):
-        base = base[:start] + replacement + base[end:]
-    return base.replace("\n", "\r\n" if "\r\n" in text else "\n"), len(edits)
+        raw[start:end] = replacement
+    return "".join(raw), len(edits)
 
 
 def plan_clone(home: Path, name: str, *, dry_run: bool, backup: bool) -> tuple[dict, Path, Tree, Tree | None]:
