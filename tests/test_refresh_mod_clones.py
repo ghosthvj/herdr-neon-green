@@ -407,3 +407,43 @@ class RefreshCanonical(unittest.TestCase):
             self.assertEqual((repeat.returncode, repeat.stderr), (0, ''), repeat.stdout)
             self.assertIn('already matches', repeat.stdout)
             self.assertEqual(snapshot(), after)
+
+
+    def test_refresh_keeps_generated_files_when_a_clone_is_rewritten(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            self.prepare_activity_layout(home)
+            flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+            self.assertEqual(self.run_refresh(home, *flags).returncode, 0)
+            generated = [home / 'mods/tabs-green/gpui-kit.d.ts', home / 'mods/tabs-green/herdr.d.ts',
+                         home / 'mods/tabs-green/jsconfig.json']
+            for path in generated:
+                path.write_bytes(b'// Herdr generates this per installed mod\n')
+            expected = {p: p.read_bytes() for p in generated}
+            source = home / 'mods/tabs/main.js'
+            source.write_bytes(source.read_bytes() + b'\n// upstream addition\n')
+            preview = self.run_refresh(home, *flags, '--dry-run')
+            self.assertEqual((preview.returncode, preview.stderr), (0, ''), preview.stdout)
+            self.assertIn('would refresh', preview.stdout)
+            applied = self.run_refresh(home, *flags)
+            self.assertEqual((applied.returncode, applied.stderr), (0, ''), applied.stdout)
+            self.assertIn('refreshed', applied.stdout)
+            self.assertEqual({p: p.read_bytes() for p in generated}, expected)
+
+    def test_generated_files_in_a_base_mod_are_not_cloned_and_repeat_settles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            self.prepare_activity_layout(home)
+            for name in ('agents', 'tabs'):
+                for generated in ('gpui-kit.d.ts', 'herdr.d.ts', 'jsconfig.json'):
+                    (home / 'mods' / name / generated).write_bytes(b'// Herdr generates this per installed mod\n')
+            flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+            first = self.run_refresh(home, *flags)
+            self.assertEqual((first.returncode, first.stderr), (0, ''), first.stdout)
+            for name in ('agents-green', 'tabs-green'):
+                for generated in ('gpui-kit.d.ts', 'herdr.d.ts', 'jsconfig.json'):
+                    self.assertFalse((home / 'mods' / name / generated).exists(), (name, generated))
+            repeat = self.run_refresh(home, *flags)
+            self.assertEqual((repeat.returncode, repeat.stderr), (0, ''), repeat.stdout)
+            self.assertIn('refreshed       0', repeat.stdout)
+            self.assertFalse((home / 'mod-backups').exists())

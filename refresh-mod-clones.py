@@ -1295,7 +1295,8 @@ def plan_clone(home: Path, name: str, *, dry_run: bool, backup: bool) -> tuple[d
     mods = home / "mods"
     src, dst = mods / name, mods / (name + CLONE_SUFFIX)
     entry = Path("main.js")
-    source = tree_entries(src)
+    # Herdr writes its API stubs into every installed mod; they are never cloned.
+    source = without_generated(tree_entries(src))
     if source.get(entry) is None:
         raise Refused(f"{src / entry} not found (is --home right?)")
     original = read_raw(src / entry)
@@ -1354,6 +1355,9 @@ def finish_plan(result: dict, dst: Path, output: Tree, *, dry_run: bool, backup:
             raise Refused(f"the existing clone has files this run would drop ({', '.join(map(str, extra))}). "
                           "Update the script, or remove those files on purpose.")
         previous = read_tree(dst, without_generated(installed))
+        # A rewrite keeps the clone's own Herdr-generated files byte for byte.
+        for path in sorted(set(installed) & HERDR_GENERATED):
+            output[path] = (installed[path], (dst / path).read_bytes())
         # Keep an installed bundled resource when only its checkout newline style differs.
         # Other files, content changes and mode changes still require exact equality.
         for name in portable:
@@ -1363,7 +1367,9 @@ def finish_plan(result: dict, dst: Path, output: Tree, *, dry_run: bool, backup:
                     and current[1].replace(b"\r\n", b"\n") == desired[1]):
                 output[path] = current
 
-    kind = "new" if previous is None else "same" if previous == output else "refresh"
+    # Generated files are Herdr's, so they never decide whether a clone matches.
+    planned = without_generated(output)
+    kind = "new" if previous is None else "same" if previous == planned else "refresh"
     state = {"new": "would create" if dry_run else "created",
              "same": "already matches (nothing written)",
              "refresh": "would refresh" if dry_run else "refreshed"}[kind]
