@@ -16,11 +16,11 @@ export default class Activity extends View {
       body.child(detail("Focus a remote Gentle Shell session to see its activity."));
     } else {
       const helpers = section("Subagents", `${record.active} active`);
-      for (const item of record.items) {
+      for (const { name, state, step } of record.items) {
         helpers.child(h_flex().gap(8).items_center()
-          .child(div().flex_1().min_w(0).truncate().child(item.name))
-          .child(detail(item.state))
-          .when(Boolean(item.step) && item.step !== item.state, row => row.child(detail(item.step))));
+          .child(div().flex_1().min_w(0).truncate().child(name))
+          .child(detail(state))
+          .when(Boolean(step && step !== state && !(state === "running" && step === "starting")), row => row.child(detail(step))));
       }
       body.child(helpers)
         .child(section("Todo", `${record.todos?.done ?? 0} / ${record.todos?.total ?? 0} done`))

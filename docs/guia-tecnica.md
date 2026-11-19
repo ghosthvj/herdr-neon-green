@@ -374,13 +374,13 @@ Dos cosas que el clon agrega al mod `agents`:
 
 #### Subagentes de Gentle Shell en `Zones`
 
-Con la barra lateral expandida, `agents-green` consulta cada dos segundos los feeds de Gentle Shell de la máquina Linux del espacio activo. No hace falta pulsar **Probe**. Cada subagente activo aparece debajo de su sesión principal, siempre que el feed se pueda vincular sin ambigüedad a un terminal de Herdr por su PID o la cadena de procesos que lo inició. Si el turno de la sesión principal terminó pero quedan subagentes activos, la tarjeta sigue en **NOW** con **Waiting on N subagents**. Cuando termina el último, vuelve a **IDLE**. **NEEDS YOU** tiene prioridad si Herdr marca la sesión como bloqueada o si Gentle Shell informa una pregunta o aprobación pendiente. La tarjeta muestra **Question pending** o **Approval pending**, sin el texto de la solicitud; responde desde la sesión de Gentle Shell.
+Con la barra lateral expandida, `agents-green` consulta cada dos segundos los feeds de Gentle Shell de la máquina Linux del espacio activo. No hace falta pulsar **Probe**. Cada subagente activo aparece debajo de su sesión principal, siempre que el feed se pueda vincular sin ambigüedad a un terminal de Herdr por su PID o la cadena de procesos que lo inició. Si el turno de la sesión principal terminó pero quedan subagentes activos, la tarjeta sigue en **NOW** con **Waiting**. Cuando termina el último, vuelve a **IDLE**. **NEEDS YOU** tiene prioridad si Herdr marca la sesión como bloqueada o si Gentle Shell informa una pregunta o aprobación pendiente. La tarjeta muestra **Question pending** o **Approval pending**, sin el texto de la solicitud; responde desde la sesión de Gentle Shell.
 
-Cada tarjeta muestra hasta dos subagentes en cascada, una línea por subagente. **+N subagents** abre el resto dentro de esa tarjeta y **Show fewer** vuelve a plegarla. Si el feed devuelve menos filas que el total activo, **+N more** indica cuántas no están disponibles; el contador de la tarjeta sigue mostrando el total.
+Cada tarjeta muestra el estado de la sesión, sin rama de Git ni contador total. Debajo aparecen hasta dos subagentes en cascada, una línea por subagente. **+N subagents** abre el resto de las filas disponibles y **Show fewer** vuelve a plegarlas. El total de subagentes activos se consulta en **Activity**.
 
 - **Perfiles habituales:** `~/.gentle-shell/agent` y `~/.pi/agent`, en la máquina remota. También funciona el perfil aislado de la prueba.
 - **Perfiles personalizados:** agrega sus rutas bajo el directorio personal a `~/.config/herdr-app/gentle-shell-roots.json` **en la máquina remota**. Por ejemplo: `["~/perfiles/gentle-trabajo"]`. Un perfil definido mediante `GENTLE_PI_AGENT_HOME` o `PI_CODING_AGENT_DIR` también se reconoce si el proceso remoto de Herdr hereda la variable.
-- **Qué se muestra:** nombre, estado y pasos reconocidos. No se envían preguntas, errores de herramientas ni el snapshot completo a la aplicación. Para otros mods, el lector comparte una proyección reducida: recuentos de tareas y jobs, tipo de atención y estados. El almacenamiento compartido de Herdr es persistente, así que no guarda títulos, comandos ni nombres personalizados de subagentes.
+- **Qué se muestra:** nombre, estado y pasos reconocidos. Si un subagente ya está en `running` pero el feed sigue indicando `starting`, **Agents** y **Activity** muestran solo `running` hasta que se publique un paso concreto. No se envían preguntas, errores de herramientas ni el snapshot completo a la aplicación. Para otros mods, el lector comparte una proyección reducida: recuentos de tareas y jobs, tipo de atención y estados. El almacenamiento compartido de Herdr es persistente, así que no guarda títulos, comandos ni nombres personalizados de subagentes.
 
 Se requiere Python 3 en `/usr/bin/python3` y una sesión interactiva que publique el feed de escritorio de Gentle Shell. La detección no consulta otras máquinas en paralelo ni muestra filas para asociaciones ambiguas. Si hay más de 32 terminales candidatos o más de 64 entradas en la carpeta de snapshots de un perfil, el panel muestra **Subagent scan limit reached** en lugar de presentar resultados incompletos.
 
@@ -402,22 +402,11 @@ Desde `feat/gentle-activity-inspector`, copia estos archivos a `%USERPROFILE%\.c
 Vuelve a cargar `my-green` y selecciona el espacio de la máquina Debian en **Add machine**:
 
 1. Abre **Activity** y cambia el foco entre dos sesiones de Gentle Shell: el panel debe seguir la sesión enfocada. Comprueba que **Files**, **Changes** e **Issues** siguen abriendo y cerrando normalmente.
-2. En `Zones`, deja que el turno principal termine mientras sigue activo un subagente. Comprueba que la tarjeta permanece en **NOW**, muestra **Waiting on 1 subagent** y vuelve a **IDLE** cuando termina el subagente.
+2. En `Zones`, deja que el turno principal termine mientras sigue activo un subagente. Comprueba que la tarjeta permanece en **NOW**, muestra **Waiting** y vuelve a **IDLE** cuando termina el subagente.
 3. Haz que una sesión muestre una pregunta controlada. La tarjeta debe pasar a **NEEDS YOU** sin mostrar el texto de la pregunta y salir de esa zona al responder, salvo que siga bloqueada por otro motivo.
 4. Fuera de `Zones`, abre y cierra **Activity**. Debe actualizarse mientras está abierto y volver a mostrar solo la sesión enfocada al reabrirlo.
 
 No se incluyeron estos cambios en `refresh-mod-clones.py`: si regeneras `agents-green` o `tabs-green`, vuelve a copiar los archivos correspondientes de esta rama antes de probar.
-
-#### La segunda línea de cada tarjeta
-
-Cascada `rama → tab nombrado → nada`, y la máquina **sólo** cuando hay agentes en más de una:
-
-| Caso | Se ve |
-|---|---|
-| agente en un repo, en `main` | `main` |
-| agente en el home, en un tab llamado `tab-name-test` | `tab-name-test` |
-| agente en el home, tab sin nombre | *(sin línea)* |
-| hay agentes en dos máquinas | `dev-machine · main` |
 
 #### El reloj mientras trabaja
 

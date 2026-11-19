@@ -273,8 +273,6 @@ export default class Agents extends View {
     const sort = sortOf();
     let list = agents();
     this.listed = new Map(list.map((a) => [a.address, a.status]));
-    // The machine only earns a line when agents are not all on the same one.
-    const showMachine = new Set(list.map((a) => (a.address.includes("/") ? a.address.split("/")[0] : "local"))).size > 1;
     const all = terminals();
     this.migratePins(all);
     const shown = focused()?.agent;
@@ -484,15 +482,7 @@ export default class Agents extends View {
           .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top }, true)))
           .child(svg("mods/workspace-chrome/chevron-right.svg").size(11).flex_none().text_color(t.dim)));
     };
-    // Zones: a card per agent, its time the largest thing in it. Only what needs you and
-    // what works gets a zone; the rest folds into one row until you open it.
-    const activity = (a) => {
-      const tab = tabs.get(a.tab);
-      const host = showMachine ? (a.address.includes("/") ? a.address.split("/")[0] : "local") : null;
-      const about = leads.get(a.tab)?.branch ?? (tab?.named ? tab.name : null);
-      const what = [host, about].filter(Boolean).join(" \u00b7 ");
-      return what || null;
-    };
+    // Zones: a compact card per session, with its state and optional subagent cascade.
     const zoneTag = (text, color, count) => h_flex()
       .w_full().px(14).pt(12).pb(4).flex_none().gap(6).items_center()
       .child(div().text_size(13).font_semibold().text_color(color).child(text.toUpperCase()))
@@ -504,21 +494,17 @@ export default class Agents extends View {
       const color = (waitingOnSubagents ? t.working : t[st]) ?? t.dim;
       const loud = st === "working" || st === "blocked";
       const pic = agentIcon(a, 15, a.focused ? t.foreground : t.muted, all);
-      const what = activity(a);
-      const reading = activityScan?.result?.[a.address];
-      const items = reading?.items ?? [];
+      const items = activityScan?.result?.[a.address]?.items ?? [];
       const expanded = this.expandedSubagents.has(a.address);
       const hidden = Math.max(0, items.length - 2);
-      const unlisted = Math.max(0, (reading?.active ?? 0) - items.length);
-      const stateLabel = attentionLabel ?? (reading?.active
-        ? (waitingOnSubagents ? `Waiting on ${reading.active} ${reading.active === 1 ? "subagent" : "subagents"}` : `Active: ${reading.active}`)
-        : null);
+      const stateLabel = attentionLabel ?? (waitingOnSubagents ? "Waiting" :
+        st === "working" ? "Working" : st === "blocked" ? "Needs you" : st === "done" ? "Done" : "Idle");
       const branch = () => h_flex().gap(4).min_w(0).items_center()
         .child(div().w(6).h(1).flex_none().bg(t.border));
       const childRow = ({ name, state, step }) => branch().h(19)
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.foreground).tooltip(name || "Subagent").child(name || "Subagent"))
         .child(div().flex_none().text_size(11).text_color(state === "running" ? t.working : t.muted).child(state))
-        .when(Boolean(step && step !== state), (el) => el.child(div().max_w(54).min_w(0).truncate()
+        .when(Boolean(step && step !== state && !(state === "running" && step === "starting")), (el) => el.child(div().max_w(54).min_w(0).truncate()
           .text_size(11).text_color(t.muted).tooltip(step).child(`· ${step}`)));
       return v_flex()
         .id(`zone-${a.address}`)
@@ -532,13 +518,9 @@ export default class Agents extends View {
         .child(h_flex().gap(5).items_center()
           .when(Boolean(pic), (el) => el.child(div().flex_none().child(pic)))
           .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(t.foreground).child(a.space_name || label(a)))
-          .when(st === "working", (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(t.working).spin(900)))
-          .child(div().flex_none().text_size(11).font_medium().text_color(loud ? color : t.muted).child(duration(now - this.since(a), loud))))
-        .when(Boolean(stateLabel || what), (el) => el.child(h_flex().pl(20).min_w(0).gap(5).items_center()
-          .when(Boolean(stateLabel), (row) => row.child(div().flex_none().text_size(11)
-            .text_color(attentionLabel || waitingOnSubagents ? color : t.muted).child(stateLabel)))
-          .when(Boolean(what), (row) => row.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).tooltip(what).child(what)))))
-        .when(items.length > 0 || unlisted > 0, (el) => el.child(v_flex().ml(8).mt(2).min_w(0).border_l(1).border_color(t.border)
+          .child(div().flex_none().text_size(11).font_medium().text_color(t.muted).child(duration(now - this.since(a), loud))))
+        .child(div().pl(20).min_w(0).text_size(11).text_color(loud || waitingOnSubagents ? color : t.muted).child(stateLabel))
+        .when(items.length > 0, (el) => el.child(v_flex().ml(8).mt(2).min_w(0).border_l(1).border_color(t.border)
           .children(items.slice(0, 2).map(childRow))
           .when(hidden > 0, (tree) => tree.child(branch().id(`zone-subagents-toggle-${a.address}`).h(24).cursor_pointer()
             .hover((s) => s.bg(t.hover))
@@ -550,9 +532,7 @@ export default class Agents extends View {
             })
             .child(div().text_size(11).text_color(t.working).child(expanded ? "Show fewer" : `+${hidden} ${hidden === 1 ? "subagent" : "subagents"}`))
             .child(svg(`mods/workspace-chrome/chevron-${expanded ? "down" : "right"}.svg`).size(10).flex_none().text_color(t.working))))
-          .when(expanded, (tree) => tree.children(items.slice(2).map(childRow)))
-          .when(unlisted > 0 && (expanded || hidden === 0), (tree) => tree.child(branch().h(19)
-            .child(div().text_size(11).text_color(t.muted).child(`+${unlisted} more`))))));
+          .when(expanded, (tree) => tree.children(items.slice(2).map(childRow)))));
     };
     const zoneRows = () => {
       const rows = [];

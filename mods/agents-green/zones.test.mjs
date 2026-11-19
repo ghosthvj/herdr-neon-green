@@ -37,7 +37,7 @@ function setup(status, execute) {
   const values = new Map(), commands = [];
   const fake = {
     View: class {}, div: node, image: node, svg: node, v_flex: node, h_flex: node,
-    agents: () => [agent], terminals: () => [terminal], panes: () => [], focused: () => null,
+    agents: () => [agent], terminals: () => [terminal], panes: () => [{ terminal: address, tab: agent.tab, branch: 'feat/compact-cards' }], focused: () => null,
     spaces: () => [{ active: true, machine: 'debian', tabs: [] }],
     exec: execute,
     run: (...args) => commands.push(args), theme: () => ({ working: '#123456', idle: '#555555', blocked: '#ff8800' }),
@@ -73,15 +73,20 @@ async function zones(status, counts) {
   return frames;
 }
 
-test('an idle parent with active subagents moves to NOW until they finish', async () => {
+test('Zones shows only the session state, not a branch or total active count', async () => {
   const [one, two, finished] = await zones('idle', [1, 2, 0]);
   assert.ok(one.all.includes('NOW'));
   assert.ok(!one.all.includes('IDLE'));
-  assert.ok(one.card.includes('Waiting on 1 subagent'));
-  assert.ok(two.card.includes('Waiting on 2 subagents'));
+  assert.ok(one.card.includes('Waiting'));
+  assert.ok(two.card.includes('Waiting'));
+  for (const { card } of [one, two, finished]) {
+    assert.ok(!card.includes('feat/compact-cards'));
+    assert.ok(!card.some(text => /^(Active:|Waiting on)/.test(text)));
+  }
   assert.ok(finished.all.includes('IDLE'));
   assert.ok(!finished.all.includes('NOW'));
-  assert.ok(!finished.card.some(text => text.startsWith('Waiting on')));
+  assert.ok(finished.card.includes('Idle'));
+  assert.ok(!finished.card.includes('Waiting'));
 });
 
 test('Zones previews two subagents and expands the rest without focusing the terminal', async () => {
@@ -99,7 +104,7 @@ test('Zones previews two subagents and expands the rest without focusing the ter
     assert.equal(stopped, true);
     assert.deepEqual(view.commands, []);
   };
-  assert.ok(strings(card()).includes('Waiting on 4 subagents'));
+  assert.ok(strings(card()).includes('Waiting'));
   assert.ok(strings(card()).includes('explorer'));
   assert.ok(strings(card()).includes('worker'));
   assert.ok(!strings(card()).includes('reviewer'));
@@ -120,22 +125,37 @@ test('Zones previews two subagents and expands the rest without focusing the ter
   assert.deepEqual(view.commands, [['pane.focus', { pane: 'pane1' }]]);
 });
 
+test('Zones hides the starting placeholder for a running subagent but shows a reported tool', async () => {
+  let step = 'starting';
+  const view = setup('working', async () => reply(1, null, [{ name: 'explorer', state: 'running', step }]));
+  const cardText = () => strings(find(view.render(), `zone-${view.address}`));
+  await view.tick();
+  assert.ok(cardText().includes('running'));
+  assert.ok(!cardText().includes('· starting'));
+  step = 'grep';
+  await view.tick();
+  assert.ok(cardText().includes('running'));
+  assert.ok(cardText().includes('· grep'));
+});
+
 test('Zones does not offer expansion for subagents missing from the feed', async () => {
   const items = [{ name: 'explorer', state: 'running', step: 'read' }];
   const view = setup('working', async () => reply(4, null, items));
   await view.tick();
   const card = find(view.render(), `zone-${view.address}`);
-  assert.ok(strings(card).includes('Active: 4'));
-  assert.ok(strings(card).includes('+3 more'));
+  assert.ok(strings(card).includes('Working'));
+  assert.ok(strings(card).includes('explorer'));
+  assert.ok(!strings(card).some(text => /^(Active:|\+3 more)/.test(text)));
   assert.equal(find(card, `zone-subagents-toggle-${view.address}`), undefined);
 });
 
 test('native working and blocked states retain precedence over background subagents', async () => {
-  for (const [status, zone] of [['working', 'NOW'], ['blocked', 'NEEDS YOU']]) {
+  for (const [status, zone, label] of [['working', 'NOW', 'Working'], ['blocked', 'NEEDS YOU', 'Needs you']]) {
     const [frame] = await zones(status, [1]);
     assert.ok(frame.all.includes(zone));
-    assert.ok(frame.card.includes('Active: 1'));
-    assert.ok(!frame.card.some(text => text.startsWith('Waiting on')));
+    assert.ok(frame.card.includes(label));
+    assert.ok(!frame.card.includes('Waiting'));
+    assert.ok(!frame.card.some(text => text.startsWith('Active:')));
   }
 });
 
@@ -193,6 +213,6 @@ test('known attention moves the existing card to NEEDS YOU and clears when answe
   await view.tick();
   const frame = strings(view.render());
   assert.ok(frame.includes('NOW'));
-  assert.ok(frame.includes('Waiting on 1 subagent'));
+  assert.ok(frame.includes('Waiting'));
   assert.ok(!frame.includes('NEEDS YOU'));
 });
