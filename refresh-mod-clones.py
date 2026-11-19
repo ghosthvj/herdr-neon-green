@@ -636,6 +636,47 @@ def read_tree(root: Path, entries: dict[Path, int | None]) -> Tree:
             for path, mode in entries.items()}
 
 
+PROJECT_ROOT = Path(__file__).resolve().parent
+REFERENCE_MODS = PROJECT_ROOT / "tests" / "fixtures" / "herdr-v0.1.16"
+CANONICAL_MODS = {"agents", "tabs"}
+
+
+def patch_base(original: str, name: str) -> tuple[str, list[str], dict[str, int], set[str]]:
+    text, report = apply_rules(original, RULES[name], name)
+    sizes, unknown = {}, set()
+    if name in SIZE_MODS:
+        text, sizes, unknown = bump_sizes(text)
+    return text, report, sizes, unknown
+
+
+def apply_canonical_overlay(text: str, name: str) -> tuple[str, int]:
+    """Replace owned regions, never copy a reference over a live upstream base."""
+    from difflib import SequenceMatcher
+
+    reference, _, _, _ = patch_base(read_raw(REFERENCE_MODS / f"{name}.js"), name)
+    canonical = read_raw(PROJECT_ROOT / "mods" / f"{name}-green" / "main.js")
+    normalize = lambda value: value.replace("\r\n", "\n")
+    before, after = (normalize(value).splitlines(keepends=True) for value in (reference, canonical))
+    base = normalize(text)
+    edits = []
+    cursor = 0
+    for group in SequenceMatcher(None, before, after, autojunk=False).get_grouped_opcodes(2):
+        context = "".join(before[group[0][1]:group[-1][2]])
+        replacement = "".join(after[group[0][3]:group[-1][4]])
+        if not context:
+            raise Refused(f"{name}: canonical overlay has no reference context")
+        matches = list(re.finditer(r"(?m)^" + re.escape(context), base))
+        if len(matches) != 1 or matches[0].start() < cursor:
+            raise Refused(f"{name}: canonical overlay block {len(edits) + 1} needs one ordered match; "
+                          f"found {len(matches)} (installed Herdr mod is incompatible)")
+        start, end = matches[0].span()
+        edits.append((start, end, replacement))
+        cursor = end
+    for start, end, replacement in reversed(edits):
+        base = base[:start] + replacement + base[end:]
+    return base.replace("\n", "\r\n" if "\r\n" in text else "\n"), len(edits)
+
+
 def plan_clone(home: Path, name: str, *, dry_run: bool, backup: bool) -> tuple[dict, Path, Tree, Tree | None]:
     mods = home / "mods"
     src, dst = mods / name, mods / (name + CLONE_SUFFIX)
@@ -644,10 +685,10 @@ def plan_clone(home: Path, name: str, *, dry_run: bool, backup: bool) -> tuple[d
     if source.get(entry) is None:
         raise Refused(f"{src / entry} not found (is --home right?)")
     original = read_raw(src / entry)
-    text, report = apply_rules(original, RULES[name], name)
-    sizes, unknown = {}, set()
-    if name in SIZE_MODS:
-        text, sizes, unknown = bump_sizes(text)
+    text, report, sizes, unknown = patch_base(original, name)
+    if name in CANONICAL_MODS:
+        text, count = apply_canonical_overlay(text, name)
+        report.append(("canonical overlay", f"{count} blocks", count))
     delta = changed_lines(original, text)
     if not delta:
         raise Refused("the patch changed nothing (rules matched but produced no difference)")
@@ -659,6 +700,9 @@ def plan_clone(home: Path, name: str, *, dry_run: bool, backup: bool) -> tuple[d
     output[entry] = (source[entry], text.encode("utf-8"))
     for extra_name, extra_text in EXTRA_FILES.get(name, {}).items():
         output[Path(extra_name)] = (0o644, extra_text.encode("utf-8"))
+    if name == 'agents' and name in CANONICAL_MODS:
+        helper = Path("activity-probe.js")
+        output[helper] = (0o644, (PROJECT_ROOT / "mods" / "agents-green" / helper).read_bytes())
     previous = None
     if dst.exists() or dst.is_symlink():
         installed = tree_entries(dst)

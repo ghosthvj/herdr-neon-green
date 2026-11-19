@@ -221,7 +221,7 @@ arranque y en cada actualización de la app**. Los clones `-green/` son tuyos y 
 tiene una contrapartida: **tampoco reciben las mejoras de Herdr**. Con el tiempo el sidebar puede
 quedar con comportamiento viejo respecto del resto de la interfaz.
 
-Este script re-copia cada clon desde el mod actual y re-aplica el patch:
+Ejecuta el script desde una copia completa del repositorio. El script vuelve a generar cada clon a partir del mod de Herdr instalado. Para Agents y Tabs, usa las referencias versionadas de Herdr App v0.1.16 y el código de `mods/*-green/main.js` para calcular los cambios. Si un bloque no coincide de forma inequívoca en tu instalación, se detiene sin sustituir el clon.
 
 ```
 python refresh-mod-clones.py --dry-run      # qué haría, sin escribir

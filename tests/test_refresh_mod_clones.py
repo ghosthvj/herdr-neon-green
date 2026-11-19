@@ -41,7 +41,8 @@ class RefreshSafety(unittest.TestCase):
     def call(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with patch.object(refresh, 'RULES', self.rules), patch.object(refresh, 'SIZE_MODS', set()), \
-             patch.object(refresh, 'EXTRA_FILES', {}), patch.object(sys, 'argv', ['refresh', '--home', str(self.home), '--no-color', *args]), \
+             patch.object(refresh, 'EXTRA_FILES', {}), patch.object(refresh, 'CANONICAL_MODS', set()), \
+             patch.object(sys, 'argv', ['refresh', '--home', str(self.home), '--no-color', *args]), \
              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = refresh.main()
         return code, out.getvalue(), err.getvalue()
@@ -153,3 +154,52 @@ class RefreshSafety(unittest.TestCase):
         self.assertEqual((code, err), (1, ''))
         self.assertIn('injected replacement failure', out)
         self.assertEqual(self.snapshot(), before)
+
+
+class RefreshCanonical(unittest.TestCase):
+    root = Path(__file__).resolve().parents[1]
+    fixture = root / 'tests/fixtures/herdr-v0.1.16'
+
+    def run_refresh(self, home, *args):
+        import subprocess
+        return subprocess.run([sys.executable, '-B', str(self.root / 'refresh-mod-clones.py'),
+                               '--home', str(home), '--no-color', *args], capture_output=True, text=True)
+
+    def test_v0116_bases_regenerate_canonical_agents_and_tabs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            for name, eol in (('agents', b'\r\n'), ('tabs', b'\n')):
+                source = home / 'mods' / name / 'main.js'
+                source.parent.mkdir(parents=True)
+                base = (self.fixture / f'{name}.js').read_bytes().replace(b'\r\n', b'\n')
+                source.write_bytes(base.replace(b'\n', eol))
+            result = self.run_refresh(home, '--only', 'agents', '--only', 'tabs')
+            self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
+            for name, eol in (('agents', b'\r\n'), ('tabs', b'\n')):
+                clone = home / 'mods' / f'{name}-green'
+                target = (self.root / 'mods' / f'{name}-green' / 'main.js').read_bytes().replace(b'\r\n', b'\n')
+                self.assertEqual((clone / 'main.js').read_bytes(), target.replace(b'\n', eol))
+                self.assertFalse(list(clone.glob('*.test.mjs')))
+            self.assertEqual((home / 'mods/agents-green/activity-probe.js').read_bytes(),
+                             (self.root / 'mods/agents-green/activity-probe.js').read_bytes())
+
+    def test_overlay_preserves_unowned_changes_and_refuses_drift_at_anchor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            source = home / 'mods/tabs/main.js'
+            source.parent.mkdir(parents=True)
+            base = (self.fixture / 'tabs.js').read_bytes().replace(b'\r\n', b'\n')
+            marker = b'\n// Unrelated upstream addition.\n'
+            source.write_bytes(base + marker)
+            result = self.run_refresh(home, '--only', 'tabs')
+            self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
+            clone = home / 'mods/tabs-green/main.js'
+            before = clone.read_bytes()
+            self.assertTrue(before.endswith(marker))
+            anchor = b'const name = label(c, lead);'
+            self.assertIn(anchor, base)
+            source.write_bytes(base.replace(anchor, b'const name = c.name;', 1))
+            result = self.run_refresh(home, '--only', 'tabs')
+            self.assertEqual((result.returncode, result.stderr), (1, ''), result.stdout)
+            self.assertIn('canonical overlay', result.stdout)
+            self.assertEqual(clone.read_bytes(), before)
