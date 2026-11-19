@@ -228,7 +228,10 @@ python refresh-mod-clones.py --dry-run      # qué haría, sin escribir
 python refresh-mod-clones.py                # aplicar
 python refresh-mod-clones.py --home C:\Users\tu-usuario\.config\herdr-app
 python refresh-mod-clones.py --only spaces  # uno solo (repetible)
+python refresh-mod-clones.py --only agents --only tabs --only activity --dry-run
 ```
+
+La ejecución completa incluye **Activity** si `layouts/my-green.json` ya referencia `activity-green`. Con `--only`, selecciona `activity` explícitamente cuando haga falta: el script no lo instala como efecto de `--only tabs`. Activity requiere un `agents-green` con el lector instalado o seleccionado en la misma ejecución. El script no agrega la pestaña a un layout que no la tenga ni modifica las preferencias o el enlace a **Better Files**.
 
 `--dry-run` valida las reglas, la sintaxis y los archivos que se perderían sin escribir en el home de Herdr. Al aplicar, un fallo de reemplazo restaura los clones de la misma ejecución; si la restauración también falla, el script informa dónde quedó la copia recuperable. Un clon que coincide en todos sus archivos no se vuelve a escribir. `--no-backup` no guarda copias después de una actualización exitosa, pero conserva los originales mientras se pueda necesitar restaurarlos.
 
@@ -236,7 +239,7 @@ Con colores cuando la salida es un terminal (y texto plano si se redirige, o con
 Cada mod es un bloque: sus reglas una por línea, los tamaños, el tamaño del parche y el estado.
 
 ```
-herdr mod refresh v1.8
+herdr mod refresh v1.9
   home    /mnt/c/Users/Ghost/.config/herdr-app
   script  19 rules · agents, spaces, tabs, workspace-chrome
 
@@ -408,7 +411,7 @@ Vuelve a cargar `my-green` y selecciona el espacio de la máquina Debian en **Ad
 3. Haz que una sesión muestre una pregunta controlada. La tarjeta debe pasar a **NEEDS YOU** sin mostrar el texto de la pregunta y salir de esa zona al responder, salvo que siga bloqueada por otro motivo.
 4. Fuera de `Zones`, abre y cierra **Activity**. Debe actualizarse mientras está abierto y volver a mostrar solo la sesión enfocada al reabrirlo.
 
-No se incluyeron estos cambios en `refresh-mod-clones.py`: si regeneras `agents-green` o `tabs-green`, vuelve a copiar los archivos correspondientes de esta rama antes de probar.
+Si ya instalaste el layout con **Activity**, también puedes actualizar estos mods con `refresh-mod-clones.py --only agents --only tabs --only activity`. Ejecuta primero ese comando con `--dry-run` y el `--home` correspondiente; el script no instala ni reemplaza el layout.
 
 #### El reloj mientras trabaja
 

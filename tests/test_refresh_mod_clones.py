@@ -217,3 +217,58 @@ class RefreshCanonical(unittest.TestCase):
             self.assertEqual((result.returncode, result.stderr), (1, ''), result.stdout)
             self.assertIn('canonical overlay', result.stdout)
             self.assertEqual(clone.read_bytes(), before)
+
+
+    def prepare_activity_layout(self, home):
+        paths = {'layouts/my-green.json': b'{"children":[{"id":"files","content":{"mod":"better-files"}},{"content":{"mod":"activity-green"}}]}\n',
+                 'installed.json': b'{"keep":true}\n', 'shared.json': b'{"keep":true}\n'}
+        for name, data in paths.items():
+            path = home / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        for name in ('agents', 'tabs'):
+            target = home / 'mods' / name / 'main.js'
+            target.parent.mkdir(parents=True)
+            target.write_bytes((self.fixture / f'{name}.js').read_bytes())
+        return paths
+
+    def test_activity_dependencies_require_explicit_selection_without_touching_layout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            preserved = self.prepare_activity_layout(home)
+            invalid = [(['--only', 'tabs'], 'requires Activity'), (['--only', 'activity'], 'requires Agents')]
+            for args, diagnostic in invalid:
+                before = set(home.rglob('*'))
+                for flags in ([], ['--dry-run']):
+                    result = self.run_refresh(home, *args, *flags)
+                    self.assertEqual((result.returncode, result.stderr), (1, ''), result.stdout)
+                    self.assertIn(diagnostic, result.stdout)
+                    self.assertEqual(set(home.rglob('*')), before)
+            args = ['--only', 'agents', '--only', 'tabs', '--only', 'activity']
+            before = set(home.rglob('*'))
+            dry = self.run_refresh(home, *args, '--dry-run')
+            self.assertEqual((dry.returncode, dry.stderr), (0, ''), dry.stdout)
+            self.assertIn('activity -> activity-green', dry.stdout)
+            self.assertEqual(set(home.rglob('*')), before)
+            apply = self.run_refresh(home, *args)
+            self.assertEqual((apply.returncode, apply.stderr), (0, ''), apply.stdout)
+            activity = home / 'mods/activity-green'
+            self.assertEqual({p.name for p in activity.iterdir()}, {'activity.svg', 'main.js', 'mod.json', 'model.js'})
+            for path in activity.iterdir():
+                self.assertEqual(path.read_bytes(), (self.root / 'mods/activity-green' / path.name).read_bytes())
+            for path, data in preserved.items():
+                self.assertEqual((home / path).read_bytes(), data)
+            self.assertEqual(self.run_refresh(home, '--only', 'tabs').returncode, 0)
+            self.assertEqual(self.run_refresh(home, '--only', 'activity').returncode, 0)
+            self.assertFalse((home / 'mod-backups').exists())
+
+    def test_only_tabs_does_not_require_or_install_activity_without_a_layout_binding(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            self.prepare_activity_layout(home)
+            (home / 'layouts/my-green.json').write_bytes(b'{"content":{"mod":"better-files"}}')
+            result = self.run_refresh(home, '--only', 'tabs')
+            self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
+            self.assertTrue((home / 'mods/tabs-green/main.js').is_file())
+            self.assertFalse((home / 'mods/activity-green').exists())
+            self.assertFalse((home / 'mods/agents-green').exists())

@@ -28,6 +28,7 @@ Safety rules:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -456,7 +457,7 @@ CLONE_SUFFIX = "-green"
 
 # Bump on every change: a stale copy silently regenerates older clones, which is how
 # the rose and the sort modes disappeared once. Compare it in the header before trusting a run.
-VERSION = "1.8"
+VERSION = "1.9"
 BACKUP_DIR_NAME = "mod-backups"
 # `agents-green.bak-20261115-191951`, the shape an earlier version wrote into mods/.
 BACKUP_RE = re.compile(r"\.bak-\d{8}-\d{6}$")
@@ -508,6 +509,10 @@ def short(text: str, width: int) -> str:
 def show_mod(r: dict) -> None:
     """One mod, as a small block: rules, sizes, patch size, and what happened."""
     print(f"  {bold(cyan(r['mod']))} {dim('->')} {r['clone']}")
+    if r["mod"] == "activity":
+        print(f"    {dim('package')} {len(ACTIVITY_FILES)} runtime files · {r['syntax']} {green('ok')}")
+        print(f"    {dim('state')} {r['state']}")
+        return
     for search, replace, count in r["rules"]:
         added = replace.count("\n")
         right = f"+{added} lines" if added else short(replace, 34)
@@ -717,6 +722,34 @@ def plan_clone(home: Path, name: str, *, dry_run: bool, backup: bool) -> tuple[d
     if name == 'agents' and name in CANONICAL_MODS:
         helper = Path("activity-probe.js")
         output[helper] = (0o644, (PROJECT_ROOT / "mods" / "agents-green" / helper).read_bytes())
+    result = {"mod": name, "clone": dst.name, "rules": report, "sizes": sum(sizes.values()),
+              "unknown": sorted(unknown), "bumps": name in SIZE_MODS, "delta": delta, "syntax": how}
+    return finish_plan(result, dst, output, dry_run=dry_run, backup=backup)
+
+
+ACTIVITY_FILES = ("main.js", "model.js", "mod.json", "activity.svg")
+
+
+def plan_activity(home: Path, *, dry_run: bool, backup: bool) -> tuple[dict, Path, Tree, Tree | None]:
+    source = PROJECT_ROOT / "mods" / "activity-green"
+    dst = home / "mods" / "activity-green"
+    output = {Path(name): (0o644, (source / name).read_bytes()) for name in ACTIVITY_FILES}
+    try:
+        manifest = json.loads(output[Path("mod.json")][1])
+        if not isinstance(manifest, dict) or manifest.get("place") != "none":
+            raise ValueError("expected a layout-only Activity panel")
+    except ValueError as exc:
+        raise Refused(f"Activity mod.json is invalid: {exc}") from exc
+    for name in ("main.js", "model.js"):
+        ok, how = syntax_ok(output[Path(name)][1].decode("utf-8"))
+        if not ok:
+            raise Refused(f"Activity {name} does not parse ({how})")
+    result = {"mod": "activity", "clone": dst.name, "rules": [], "sizes": 0,
+              "unknown": [], "bumps": False, "delta": 0, "syntax": how}
+    return finish_plan(result, dst, output, dry_run=dry_run, backup=backup)
+
+
+def finish_plan(result: dict, dst: Path, output: Tree, *, dry_run: bool, backup: bool) -> tuple[dict, Path, Tree, Tree | None]:
     previous = None
     if dst.exists() or dst.is_symlink():
         installed = tree_entries(dst)
@@ -732,9 +765,7 @@ def plan_clone(home: Path, name: str, *, dry_run: bool, backup: bool) -> tuple[d
              "refresh": "would refresh" if dry_run else "refreshed"}[kind]
     if kind == "refresh" and dry_run and backup:
         state += " · previous clone kept in mod-backups/"
-    result = {"mod": name, "clone": dst.name, "rules": report, "sizes": sum(sizes.values()),
-              "unknown": sorted(unknown), "bumps": name in SIZE_MODS, "delta": delta,
-              "syntax": how, "kind": kind, "state": state}
+    result.update(kind=kind, state=state)
     return result, dst, output, previous
 
 
@@ -902,6 +933,42 @@ def check_layout(home: Path) -> list[str]:
     return problems or ["  layout my-green.json points every patched block at its clone"]
 
 
+def layout_uses_activity(home: Path) -> bool:
+    layout = home / "layouts" / "my-green.json"
+    try:
+        data = json.loads(read_raw(layout))
+    except (OSError, ValueError):
+        return False  # check_layout reports missing or invalid layouts separately.
+
+    def walk(node):
+        if not isinstance(node, dict):
+            return False
+        content = node.get("content")
+        if isinstance(content, dict) and content.get("mod") == "activity-green":
+            return True
+        children = node.get("children")
+        return isinstance(children, list) and any(walk(child) for child in children)
+
+    return walk(data)
+
+
+def installed_files(directory: Path, names: tuple[str, ...]) -> bool:
+    return directory.is_dir() and not directory.is_symlink() and all(
+        (directory / name).is_file() and not (directory / name).is_symlink() for name in names
+    )
+
+
+def preflight_dependencies(home: Path, names: list[str], activity_visible: bool) -> None:
+    mods = home / "mods"
+    if activity_visible and "tabs" in names and "activity" not in names and not installed_files(mods / "activity-green", ACTIVITY_FILES):
+        raise Refused("Tabs requires Activity for this layout; also select --only activity")
+    if "activity" in names and "agents" not in names:
+        agents = mods / "agents-green"
+        if (not installed_files(agents, ("main.js", "activity-probe.js"))
+                or 'from "./activity-probe.js"' not in read_raw(agents / "main.js")):
+            raise Refused("Activity requires Agents with the activity reader; also select --only agents")
+
+
 def main() -> int:
     home_default = os.environ.get("HERDR_APP_HOME") or str(Path.home() / ".config" / "herdr-app")
     parser = argparse.ArgumentParser(description="Re-clone and re-patch the Herdr sidebar mods.")
@@ -909,7 +976,7 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="report what would change, write nothing")
     parser.add_argument("--no-backup", action="store_true", help="do not keep the previous clone")
     parser.add_argument("--no-color", action="store_true", help="plain text (also honours NO_COLOR and pipes)")
-    parser.add_argument("--only", action="append", choices=sorted(RULES), help="refresh just this mod (repeatable)")
+    parser.add_argument("--only", action="append", choices=sorted(set(RULES) | {"activity"}), help="refresh just this mod or package Activity (repeatable)")
     args = parser.parse_args()
 
     global COLOR
@@ -928,14 +995,21 @@ def main() -> int:
         print(field("mode", yellow("dry run \u2014 nothing will be written")))
     print()
 
-    names = list(dict.fromkeys(args.only or list(RULES)))
+    activity_visible = layout_uses_activity(home)
+    names = list(dict.fromkeys(args.only or [*RULES, *(["activity"] if activity_visible else [])]))
     plans: list = []
     failures: list[tuple[str, str]] = []
-    for name in names:
-        try:
-            plans.append(plan_clone(home, name, dry_run=args.dry_run, backup=not args.no_backup))
-        except (Refused, OSError) as exc:
-            failures.append((name, str(exc)))
+    try:
+        preflight_dependencies(home, names, activity_visible)
+    except (Refused, OSError) as exc:
+        failures.append(("dependencies", str(exc)))
+    if not failures:
+        for name in names:
+            try:
+                options = dict(dry_run=args.dry_run, backup=not args.no_backup)
+                plans.append(plan_activity(home, **options) if name == "activity" else plan_clone(home, name, **options))
+            except (Refused, OSError, ValueError) as exc:
+                failures.append((name, str(exc)))
 
     if not failures:
         try:
