@@ -38,7 +38,7 @@ Para usar **Issues**, instala una versión reciente de [GitHub CLI](https://cli.
 
 ## Refrescar las personalizaciones
 
-Después de actualizar Herdr, ejecuta desde este repositorio con Python 3:
+Después de actualizar Herdr, ejecuta `refresh-mod-clones.py` con Python 3. Puedes copiar solo ese archivo: las referencias y personalizaciones necesarias vienen incluidas.
 
 ```sh
 python3 refresh-mod-clones.py --dry-run

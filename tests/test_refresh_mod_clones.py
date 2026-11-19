@@ -301,3 +301,56 @@ class RefreshCanonical(unittest.TestCase):
                         self.assertEqual((result.returncode, result.stderr), (1, ''), result.stdout)
                         self.assertIn(diagnostic, result.stdout)
                         self.assertEqual(snapshot(), before)
+
+
+    def test_embedded_bundle_matches_its_source_files(self):
+        import subprocess
+
+        helper = self.root / 'tools/sync-refresh-bundle.py'
+        script = self.root / 'refresh-mod-clones.py'
+        before = script.read_bytes(), script.stat().st_mtime_ns
+        result = subprocess.run([sys.executable, '-B', str(helper), '--check'], capture_output=True)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'', b''))
+        self.assertEqual((script.read_bytes(), script.stat().st_mtime_ns), before)
+
+    def test_standalone_script_refreshes_without_checkout_or_companions(self):
+        import shutil
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            isolated = root / 'standalone'
+            isolated.mkdir()
+            standalone = isolated / 'refresh-mod-clones.py'
+            shutil.copyfile(self.root / standalone.name, standalone)
+            home = root / 'home'
+            protected = self.prepare_activity_layout(home)
+            flags = ['--only', 'agents', '--only', 'tabs', '--only', 'activity']
+            def run(*options):
+                return subprocess.run([sys.executable, '-B', str(standalone), '--home', str(home),
+                                       '--no-color', *options], cwd=isolated, capture_output=True, text=True)
+            def snapshot():
+                return {p.relative_to(root): (p.stat().st_ino, p.stat().st_mtime_ns,
+                                             p.read_bytes() if p.is_file() else None)
+                        for p in root.rglob('*')}
+            before = snapshot()
+            preview = run(*flags, '--dry-run')
+            self.assertEqual((preview.returncode, preview.stderr), (0, ''), preview.stdout)
+            self.assertIn('would create', preview.stdout)
+            self.assertEqual(snapshot(), before)
+            applied = run(*flags)
+            self.assertEqual((applied.returncode, applied.stderr), (0, ''), applied.stdout)
+            for name, files in {'agents-green': ['main.js', 'activity-probe.js'], 'tabs-green': ['main.js'],
+                                'activity-green': ['main.js', 'mod.json', 'model.js', 'activity.svg']}.items():
+                for file in files:
+                    source = (self.root / 'mods' / name / file).read_bytes().replace(b'\r\n', b'\n')
+                    result = (home / 'mods' / name / file).read_bytes().replace(b'\r\n', b'\n')
+                    self.assertEqual(result, source)
+            for relative, contents in protected.items():
+                self.assertEqual((home / relative).read_bytes(), contents)
+            self.assertEqual(list(isolated.iterdir()), [standalone])
+            after = snapshot()
+            repeat = run('--only', 'tabs', '--only', 'activity')
+            self.assertEqual((repeat.returncode, repeat.stderr), (0, ''), repeat.stdout)
+            self.assertIn('already matches', repeat.stdout)
+            self.assertEqual(snapshot(), after)

@@ -221,7 +221,9 @@ arranque y en cada actualización de la app**. Los clones `-green/` son tuyos y 
 tiene una contrapartida: **tampoco reciben las mejoras de Herdr**. Con el tiempo el sidebar puede
 quedar con comportamiento viejo respecto del resto de la interfaz.
 
-Ejecuta el script desde una copia completa del repositorio. El script vuelve a generar cada clon a partir del mod de Herdr instalado. Para Agents y Tabs, usa las referencias versionadas de Herdr App v0.1.16 y el código de `mods/*-green/main.js` para calcular los cambios. Si un bloque no coincide de forma inequívoca en tu instalación, se detiene sin sustituir el clon.
+Puedes ejecutar `refresh-mod-clones.py` como archivo único, sin clonar el repositorio. El script vuelve a generar cada clon a partir del mod de Herdr instalado. Para Agents y Tabs, usa las referencias versionadas de Herdr App v0.1.16 y las personalizaciones incluidas en el script. Si un bloque no coincide de forma inequívoca en tu instalación, se detiene sin sustituir el clon.
+
+Si mantienes este repositorio y cambias un mod personalizado o sus referencias, ejecuta `python3 tools/sync-refresh-bundle.py` antes de publicar el script para actualizar los recursos incluidos. `python3 tools/sync-refresh-bundle.py --check` comprueba que estén sincronizados sin escribir.
 
 ```
 python refresh-mod-clones.py --dry-run      # qué haría, sin escribir
@@ -239,7 +241,7 @@ Con colores cuando la salida es un terminal (y texto plano si se redirige, o con
 Cada mod es un bloque: sus reglas una por línea, los tamaños, el tamaño del parche y el estado.
 
 ```
-herdr mod refresh v1.9
+herdr mod refresh v1.10
   home    /mnt/c/Users/Ghost/.config/herdr-app
   script  19 rules · agents, spaces, tabs, workspace-chrome
 
