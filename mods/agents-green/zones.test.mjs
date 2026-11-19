@@ -18,6 +18,7 @@ const node = () => {
     return (...args) => {
       if (method === 'when' && args[0]) args[1](builder);
       else if (method === 'id') target.key = args[0];
+      else if (method === 'on_click') target.click = args[0];
       else if (method === 'child') target.contents.push(args[0]);
       else if (method === 'children') target.contents.push(...args[0]);
       return builder;
@@ -33,13 +34,13 @@ function setup(status, execute) {
   const agent = { address, status, tab: 'tab1', pane: 'pane1', space_name: 'project', program: { name: 'gentle-shell' } };
   const terminal = { ...agent, state: 'live', pid: 10 };
   let tick, pending, sort = "zones", activityVisible = false;
-  const values = new Map();
+  const values = new Map(), commands = [];
   const fake = {
     View: class {}, div: node, image: node, svg: node, v_flex: node, h_flex: node,
     agents: () => [agent], terminals: () => [terminal], panes: () => [], focused: () => null,
     spaces: () => [{ active: true, machine: 'debian', tabs: [] }],
     exec: execute,
-    run() {}, theme: () => ({ working: '#123456', idle: '#555555', blocked: '#ff8800' }),
+    run: (...args) => commands.push(args), theme: () => ({ working: '#123456', idle: '#555555', blocked: '#ff8800' }),
     shared: key => key === 'agents.sort' ? sort : values.get(key),
     setShared: (key, value) => values.set(key, value), setAgentOrder() {}, openOverlay() {}, closeOverlay() {},
     props: () => ({}), window() {}, layout: () => ({ id: 'root', children: [
@@ -51,13 +52,13 @@ function setup(status, execute) {
   const cx = { timer: { every(ms, cb) { if (ms === 2000) tick = () => cb(cx); } }, spawn(cb) { pending = cb(cx); }, notify() {} };
   const view = new View();
   view.init({}, cx);
-  return { tick: () => { tick(); return pending; }, render: () => view.render(cx), address,
+  return { tick: () => { tick(); return pending; }, render: () => view.render(cx), address, commands,
     setSort: value => { sort = value; }, showActivity: value => { activityVisible = value; },
     publication: () => values.get('neon.activity.v1') };
 }
 
-const reply = (active, attention = null) => ({ code: 0, stdout: JSON.stringify([{
-  terminal: 0, active, items: [], context: { attention, todos: { done: 0, total: 0 }, jobs: { running: 0, recent: 0 } },
+const reply = (active, attention = null, items = []) => ({ code: 0, stdout: JSON.stringify([{
+  terminal: 0, active, items, context: { attention, todos: { done: 0, total: 0 }, jobs: { running: 0, recent: 0 } },
 }]) });
 
 async function zones(status, counts) {
@@ -81,6 +82,52 @@ test('an idle parent with active subagents moves to NOW until they finish', asyn
   assert.ok(finished.all.includes('IDLE'));
   assert.ok(!finished.all.includes('NOW'));
   assert.ok(!finished.card.some(text => text.startsWith('Waiting on')));
+});
+
+test('Zones previews two subagents and expands the rest without focusing the terminal', async () => {
+  let items = [
+    { name: 'explorer', state: 'running', step: 'read' }, { name: 'worker', state: 'running', step: 'running' },
+    { name: 'reviewer', state: 'queued', step: '' }, { name: 'researcher', state: 'running', step: 'grep' },
+  ];
+  const view = setup('idle', async () => reply(items.length, null, items));
+  await view.tick();
+  const card = () => find(view.render(), `zone-${view.address}`);
+  const toggle = () => find(card(), `zone-subagents-toggle-${view.address}`);
+  const click = () => {
+    let stopped = false;
+    toggle().click(null, { stop_propagation() { stopped = true; }, notify() {} });
+    assert.equal(stopped, true);
+    assert.deepEqual(view.commands, []);
+  };
+  assert.ok(strings(card()).includes('Waiting on 4 subagents'));
+  assert.ok(strings(card()).includes('explorer'));
+  assert.ok(strings(card()).includes('worker'));
+  assert.ok(!strings(card()).includes('reviewer'));
+  assert.ok(!strings(card()).includes('researcher'));
+  assert.ok(strings(card()).includes('· read'));
+  assert.ok(!strings(card()).includes('· running'));
+  assert.ok(strings(toggle()).includes('+2 subagents'));
+  click();
+  assert.ok(strings(card()).includes('reviewer'));
+  assert.ok(strings(card()).includes('researcher'));
+  assert.ok(strings(toggle()).includes('Show fewer'));
+  click();
+  assert.ok(!strings(card()).includes('reviewer'));
+  items = items.slice(0, 2);
+  await view.tick();
+  assert.equal(toggle(), undefined);
+  card().click();
+  assert.deepEqual(view.commands, [['pane.focus', { pane: 'pane1' }]]);
+});
+
+test('Zones does not offer expansion for subagents missing from the feed', async () => {
+  const items = [{ name: 'explorer', state: 'running', step: 'read' }];
+  const view = setup('working', async () => reply(4, null, items));
+  await view.tick();
+  const card = find(view.render(), `zone-${view.address}`);
+  assert.ok(strings(card).includes('Active: 4'));
+  assert.ok(strings(card).includes('+3 more'));
+  assert.equal(find(card, `zone-subagents-toggle-${view.address}`), undefined);
 });
 
 test('native working and blocked states retain precedence over background subagents', async () => {
