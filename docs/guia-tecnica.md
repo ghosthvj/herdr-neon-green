@@ -235,13 +235,13 @@ python refresh-mod-clones.py --only agents --only tabs --only activity --dry-run
 
 La ejecución completa incluye **Activity** si `layouts/my-green.json` ya referencia `activity-green`. Con `--only`, selecciona `activity` explícitamente cuando haga falta: el script no lo instala como efecto de `--only tabs`. Activity requiere un `agents-green` con el lector de este checkout, instalado o seleccionado en la misma ejecución. Si el paquete instalado no coincide con esta versión, incluye su destino en `--only` para actualizarlo de forma explícita. El script no agrega la pestaña a un layout que no la tenga ni modifica las preferencias o el enlace a **Better Files**.
 
-`--dry-run` valida las reglas, la sintaxis y los archivos que se perderían sin escribir en el home de Herdr. Al aplicar, un fallo de reemplazo restaura los clones de la misma ejecución; si la restauración también falla, el script informa dónde quedó la copia recuperable. Un clon que coincide en todos sus archivos no se vuelve a escribir. `--no-backup` no guarda copias después de una actualización exitosa, pero conserva los originales mientras se pueda necesitar restaurarlos.
+`--dry-run` valida las reglas, la sintaxis y los archivos que se perderían sin escribir en el home de Herdr. Al aplicar, un fallo de reemplazo restaura los clones de la misma ejecución; si la restauración también falla, el script informa dónde quedó la copia recuperable. Un clon que coincide en todos sus archivos no se vuelve a escribir. Los archivos que Herdr genera dentro de cada mod (`gpui-kit.d.ts`, `herdr.d.ts`, `jsconfig.json`) se conservan y no cuentan como diferencias. `--no-backup` no guarda copias después de una actualización exitosa, pero conserva los originales mientras se pueda necesitar restaurarlos.
 
 Con colores cuando la salida es un terminal (y texto plano si se redirige, o con `--no-color` / `NO_COLOR=1`).
 Cada mod es un bloque: sus reglas una por línea, los tamaños, el tamaño del parche y el estado.
 
 ```
-herdr mod refresh v1.10
+herdr mod refresh v1.11
   home    /mnt/c/Users/Ghost/.config/herdr-app
   script  19 rules · agents, spaces, tabs, workspace-chrome
 

@@ -303,6 +303,39 @@ class RefreshCanonical(unittest.TestCase):
                         self.assertEqual(snapshot(), before)
 
 
+    def test_herdr_generated_files_in_a_clone_do_not_block_a_refresh(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            self.prepare_activity_layout(home)
+            flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+            self.assertEqual(self.run_refresh(home, *flags).returncode, 0)
+            generated = [home / 'mods/tabs-green/gpui-kit.d.ts', home / 'mods/tabs-green/jsconfig.json',
+                         home / 'mods/activity-green/gpui-kit.d.ts', home / 'mods/activity-green/jsconfig.json']
+            for path in generated:
+                path.write_bytes(b'// Herdr regenerates this per installed mod\n')
+            before = {p: p.read_bytes() for p in generated}
+            def snapshot():
+                return {p.relative_to(home): (p.stat().st_ino, p.read_bytes() if p.is_file() else None)
+                        for p in home.rglob('*') if p.name not in ('gpui-kit.d.ts', 'jsconfig.json')}
+            baseline = snapshot()
+            for options in (('--dry-run',), ()):
+                result = self.run_refresh(home, *flags, *options)
+                self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
+                self.assertNotIn('files this run would drop', result.stdout)
+                self.assertEqual(snapshot(), baseline)
+            self.assertEqual({p: p.read_bytes() for p in generated}, before)
+
+    def test_other_unexpected_files_still_refuse(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            self.prepare_activity_layout(home)
+            flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+            self.assertEqual(self.run_refresh(home, *flags).returncode, 0)
+            (home / 'mods/tabs-green/notes.txt').write_bytes(b'mine\n')
+            result = self.run_refresh(home, *flags)
+            self.assertEqual((result.returncode, result.stderr), (1, ''), result.stdout)
+            self.assertIn('files this run would drop', result.stdout)
+
     def test_embedded_resources_keep_installed_crlf_when_content_matches(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)

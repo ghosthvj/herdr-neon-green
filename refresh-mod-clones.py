@@ -459,7 +459,7 @@ CLONE_SUFFIX = "-green"
 
 # Bump on every change: a stale copy silently regenerates older clones, which is how
 # the rose and the sort modes disappeared once. Compare it in the header before trusting a run.
-VERSION = "1.10"
+VERSION = "1.11"
 BACKUP_DIR_NAME = "mod-backups"
 # `agents-green.bak-20261115-191951`, the shape an earlier version wrote into mods/.
 BACKUP_RE = re.compile(r"\.bak-\d{8}-\d{6}$")
@@ -1227,6 +1227,12 @@ EMBEDDED_RESOURCES = {
 # END GENERATED REFRESH BUNDLE
 
 CANONICAL_MODS = {"agents", "tabs"}
+# Herdr writes these into each installed mod for its own API; never clone or drop them.
+HERDR_GENERATED = {Path("gpui-kit.d.ts"), Path("herdr.d.ts"), Path("jsconfig.json")}
+
+
+def without_generated(entries: dict[Path, int | None]) -> dict[Path, int | None]:
+    return {path: mode for path, mode in entries.items() if path not in HERDR_GENERATED}
 
 
 def embedded_resource(name: str) -> bytes:
@@ -1343,11 +1349,11 @@ def finish_plan(result: dict, dst: Path, output: Tree, *, dry_run: bool, backup:
     previous = None
     if dst.exists() or dst.is_symlink():
         installed = tree_entries(dst)
-        extra = sorted(set(installed) - set(output))
+        extra = sorted(set(installed) - set(output) - HERDR_GENERATED)
         if extra:
             raise Refused(f"the existing clone has files this run would drop ({', '.join(map(str, extra))}). "
                           "Update the script, or remove those files on purpose.")
-        previous = read_tree(dst, installed)
+        previous = read_tree(dst, without_generated(installed))
         # Keep an installed bundled resource when only its checkout newline style differs.
         # Other files, content changes and mode changes still require exact equality.
         for name in portable:
@@ -1422,7 +1428,7 @@ def install_plans(home: Path, plans: list, *, backup: bool) -> None:
         for result, dst, output, previous in changes:
             write_tree(stage / dst.name, output)
         for _, dst, _, previous in changes:
-            current = read_tree(dst, tree_entries(dst)) if dst.exists() or dst.is_symlink() else None
+            current = read_tree(dst, without_generated(tree_entries(dst))) if dst.exists() or dst.is_symlink() else None
             if current != previous:
                 raise Refused(f"clone changed since planning: {dst}")
         if needs_backups and not backups.exists():
