@@ -693,11 +693,31 @@ def write_tree(root: Path, output: Tree) -> None:
             target.chmod(mode)
 
 
+def backup_destination(backups: Path, clone: str) -> Path:
+    prefix = f"{clone}.bak-{time.strftime('%Y%m%d-%H%M%S')}-"
+    ordinals = [int(p.name[len(prefix):]) for p in backups.glob(prefix + "*")
+                if re.fullmatch(r"[0-9]{8}", p.name[len(prefix):])]
+    ordinal = max(ordinals, default=0) + 1
+    if ordinal > 99999999:
+        raise Refused(f"too many backups in one second for {clone}")
+    return backups / f"{prefix}{ordinal:08d}"
+
+
 def prune_backups(backups: Path, clone: str, latest: Path) -> None:
-    siblings = [p for p in backups.glob(f"{clone}.bak-*") if p != latest and p.is_dir() and not p.is_symlink()]
-    oldest = sorted(siblings, key=lambda p: (p.stat().st_mtime_ns, p.name))[:-2]
-    for stale in oldest:
+    pattern = re.compile(re.escape(clone) + r"\.bak-[0-9]{8}-[0-9]{6}(?:-[0-9]{8})?")
+    siblings = [p for p in backups.iterdir() if p != latest and pattern.fullmatch(p.name)
+                and not p.is_symlink() and p.is_dir()]
+    # A renamed clone retains its old mtime. Use the backup timestamp and ordinal.
+    for stale in sorted(siblings, key=lambda p: p.name)[:-2]:
         shutil.rmtree(stale, ignore_errors=True)
+
+
+def preflight_backups(home: Path, changes: list, *, backup: bool) -> bool:
+    backups = home / BACKUP_DIR_NAME
+    needed = backup and any(previous is not None for _, _, _, previous in changes)
+    if needed and (backups.is_symlink() or (backups.exists() and not backups.is_dir())):
+        raise Refused(f"expected a real backup directory: {backups}")
+    return needed
 
 
 def install_plans(home: Path, plans: list, *, backup: bool) -> None:
@@ -706,9 +726,7 @@ def install_plans(home: Path, plans: list, *, backup: bool) -> None:
         return
     mods = home / "mods"
     backups = home / BACKUP_DIR_NAME
-    needs_backups = backup and any(previous is not None for _, _, _, previous in changes)
-    if needs_backups and (backups.is_symlink() or (backups.exists() and not backups.is_dir())):
-        raise Refused(f"expected a real backup directory: {backups}")
+    needs_backups = preflight_backups(home, changes, backup=backup)
     stage = Path(tempfile.mkdtemp(prefix=".refresh-", dir=mods))
     installed, displaced, retained = [], [], []
     created_backup_dir = False
@@ -725,8 +743,7 @@ def install_plans(home: Path, plans: list, *, backup: bool) -> None:
             created_backup_dir = True
         for result, dst, _, previous in changes:
             if previous is not None:
-                saved = (backups / f"{dst.name}.bak-{time.strftime('%Y%m%d-%H%M%S')}-{stage.name.removeprefix('.refresh-')}"
-                         if backup else stage / f"{dst.name}.previous")
+                saved = (backup_destination(backups, dst.name) if backup else stage / f"{dst.name}.previous")
                 if saved.exists() or saved.is_symlink():
                     raise Refused(f"backup already exists: {saved}")
                 dst.rename(saved)
@@ -862,9 +879,12 @@ def main() -> int:
         except (Refused, OSError) as exc:
             failures.append((name, str(exc)))
 
-    if not failures and not args.dry_run:
+    if not failures:
         try:
-            install_plans(home, plans, backup=not args.no_backup)
+            changes = [plan for plan in plans if plan[0]["kind"] != "same"]
+            preflight_backups(home, changes, backup=not args.no_backup)
+            if not args.dry_run:
+                install_plans(home, plans, backup=not args.no_backup)
         except (Refused, OSError) as exc:
             failures.append(("transaction", str(exc)))
     results = [plan[0] for plan in plans if not failures or plan[0]["kind"] == "same"]

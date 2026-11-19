@@ -1,6 +1,7 @@
 import contextlib
 import importlib.util
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -65,6 +66,21 @@ class RefreshSafety(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
         self.assertEqual({p: p.stat().st_mtime_ns for p in timestamps}, timestamps)
 
+    def test_dry_run_and_apply_refuse_invalid_backup_root_without_writes(self):
+        self.put('mods/tabs-green/main.js', b'const user = 1;\n')
+        self.put('mod-backups', b'not a directory')
+        before = self.snapshot()
+        dry = self.call('--only', 'tabs', '--dry-run')
+        apply = self.call('--only', 'tabs')
+        for code, out, err in (dry, apply):
+            self.assertEqual((code, err), (1, ''))
+            self.assertIn('expected a real backup directory', out)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.call('--only', 'tabs', '--dry-run', '--no-backup')[::2], (0, ''))
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.call('--only', 'tabs', '--no-backup')[::2], (0, ''))
+        self.assertEqual((self.home / 'mod-backups').read_bytes(), b'not a directory')
+
     def test_asset_only_drift_is_backed_up_and_repeat_is_a_noop(self):
         self.put('mods/tabs/asset.svg', b'new')
         self.put('mods/tabs-green/main.js', b'const updated = 1;\r\n')
@@ -95,6 +111,16 @@ class RefreshSafety(unittest.TestCase):
                 code, out, err = self.call('--only', 'tabs')
                 self.assertEqual((code, err), (0, ''))
                 self.assertIn('previous kept as mod-backups/', out.replace('\\', '/'))
+        backups = (self.home / 'mod-backups').glob('tabs-green.bak-*')
+        self.assertEqual(sorted((p / 'asset.svg').read_bytes() for p in backups), [b'1', b'2', b'3'])
+
+    def test_backup_retention_orders_by_backup_time_not_original_clone_mtime(self):
+        clone = self.put('mods/tabs-green/main.js', b'const user = 0;\n').parent
+        with patch.object(refresh.time, 'strftime', side_effect=[f'20260101-00000{i}' for i in range(4)]):
+            for version, mtime in enumerate([300, 100, 200, 400], start=1):
+                os.utime(clone, (mtime, mtime))
+                self.put('mods/tabs/asset.svg', str(version).encode())
+                self.assertEqual(self.call('--only', 'tabs')[::2], (0, ''))
         backups = (self.home / 'mod-backups').glob('tabs-green.bak-*')
         self.assertEqual(sorted((p / 'asset.svg').read_bytes() for p in backups), [b'1', b'2', b'3'])
 
