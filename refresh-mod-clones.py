@@ -33,7 +33,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+from stat import S_IMODE, S_ISDIR, S_ISREG
 from pathlib import Path
 
 # --- what gets patched ------------------------------------------------------
@@ -454,7 +456,7 @@ CLONE_SUFFIX = "-green"
 
 # Bump on every change: a stale copy silently regenerates older clones, which is how
 # the rose and the sort modes disappeared once. Compare it in the header before trusting a run.
-VERSION = "1.7"
+VERSION = "1.8"
 BACKUP_DIR_NAME = "mod-backups"
 # `agents-green.bak-20261115-191951`, the shape an earlier version wrote into mods/.
 BACKUP_RE = re.compile(r"\.bak-\d{8}-\d{6}$")
@@ -582,133 +584,190 @@ def bump_sizes(text: str) -> tuple[str, dict[str, int], set[str]]:
     return SIZE_RE.sub(repl, text), counts, unknown
 
 
-def syntax_ok(path: Path) -> tuple[bool, str]:
-    """Use node when present (authoritative), else a cheap bracket balance check."""
+def syntax_ok(text: str) -> tuple[bool, str]:
+    """Validate the generated entry point without creating files (including dry runs)."""
     node = shutil.which("node")
     if node:
-        result = subprocess.run([node, "--check", str(path)], capture_output=True, text=True)
-        if result.returncode != 0:
-            return False, (result.stderr or result.stdout).strip().splitlines()[0] if (
-                result.stderr or result.stdout
-            ) else "node --check failed"
+        result = subprocess.run([node, "--input-type=module", "--check"],
+                                input=text.encode("utf-8"), capture_output=True)
+        if result.returncode:
+            message = (result.stderr or result.stdout).decode("utf-8", errors="replace").splitlines()
+            return False, next((line.strip() for line in message if "SyntaxError:" in line), "node --check failed")
         return True, "node --check"
-    text = read_raw(path)
     for opener, closer in (("{", "}"), ("(", ")"), ("[", "]")):
         if text.count(opener) != text.count(closer):
             return False, f"unbalanced {opener}{closer} ({text.count(opener)} vs {text.count(closer)})"
     return True, "bracket balance (node not found)"
 
 
-def changed_lines(old: Path, new: Path) -> int:
-    if not old.exists():
-        return -1
-    before = read_raw(old).replace("\r\n", "\n").splitlines()
-    after = read_raw(new).replace("\r\n", "\n").splitlines()
+def changed_lines(before: str, after: str) -> int:
     import difflib
 
-    diff = difflib.unified_diff(before, after, lineterm="", n=0)
+    diff = difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm="", n=0)
     return sum(1 for line in diff if line[:1] in "+-" and line[:3] not in ("+++", "---"))
 
 
-def clone_one(home: Path, name: str, *, dry_run: bool, backup: bool) -> dict:
-    """Stage the patched clone and swap it in. Returns what happened, for the report."""
+def tree_entries(root: Path) -> dict[Path, int | None]:
+    """Collect directory names and regular-file modes without following links."""
+    if root.is_symlink() or not root.is_dir():
+        raise Refused(f"expected a real directory: {root}")
+    entries = {}
+    pending = [root]
+    while pending:
+        for item in sorted(pending.pop().iterdir()):
+            mode = item.lstat().st_mode
+            relative = item.relative_to(root)
+            if S_ISDIR(mode):
+                entries[relative] = None
+                pending.append(item)
+            elif S_ISREG(mode):
+                entries[relative] = S_IMODE(mode)
+            else:
+                raise Refused(f"unsupported path in mod: {item}")
+    return entries
+
+
+# A tree records directory entries as None and file entries as (mode, bytes).
+Tree = dict[Path, tuple[int, bytes] | None]
+
+
+def read_tree(root: Path, entries: dict[Path, int | None]) -> Tree:
+    return {path: None if mode is None else (mode, (root / path).read_bytes())
+            for path, mode in entries.items()}
+
+
+def plan_clone(home: Path, name: str, *, dry_run: bool, backup: bool) -> tuple[dict, Path, Tree, Tree | None]:
     mods = home / "mods"
-    src = mods / name
-    dst = mods / (name + CLONE_SUFFIX)
-    main_js = src / "main.js"
-
-    if not main_js.is_file():
-        raise Refused(f"{main_js} not found (is --home right?)")
-
-    text = read_raw(main_js)
-    text, report = apply_rules(text, RULES.get(name, []), name)
+    src, dst = mods / name, mods / (name + CLONE_SUFFIX)
+    entry = Path("main.js")
+    source = tree_entries(src)
+    if source.get(entry) is None:
+        raise Refused(f"{src / entry} not found (is --home right?)")
+    original = read_raw(src / entry)
+    text, report = apply_rules(original, RULES[name], name)
+    sizes, unknown = {}, set()
     if name in SIZE_MODS:
         text, sizes, unknown = bump_sizes(text)
-        size_total = sum(sizes.values())
-    else:
-        sizes, unknown, size_total = {}, set(), 0
-
-    result = {
-        "mod": name, "clone": dst.name, "rules": report,
-        "sizes": size_total, "unknown": sorted(unknown), "bumps": name in SIZE_MODS,
-        "delta": 0, "syntax": "", "kind": "refresh", "state": "",
-    }
-
-    # Stage the whole folder: a failure can never leave a half-written clone.
-    staging = mods / f".{name}{CLONE_SUFFIX}.staging"
-    if staging.exists():
-        shutil.rmtree(staging)
-    shutil.copytree(src, staging)
-    write_raw(staging / "main.js", text)
-    for extra_name, extra_text in EXTRA_FILES.get(name, {}).items():
-        write_raw(staging / extra_name, extra_text)
-
-    ok, how = syntax_ok(staging / "main.js")
-    result["syntax"] = how
+    delta = changed_lines(original, text)
+    if not delta:
+        raise Refused("the patch changed nothing (rules matched but produced no difference)")
+    ok, how = syntax_ok(text)
     if not ok:
-        shutil.rmtree(staging, ignore_errors=True)
         raise Refused(f"patched main.js does not parse ({how})")
 
-    delta = changed_lines(main_js, staging / "main.js")
-    result["delta"] = delta
-    if delta == 0:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise Refused("the patch changed nothing (rules matched but produced no difference)")
-
-    drifted = dst.exists() and backup and changed_lines_exists(dst, staging / "main.js")
-
-    if dry_run:
-        shutil.rmtree(staging, ignore_errors=True)
-        if not dst.exists():
-            result["kind"], result["state"] = "new", cyan("no clone yet") + dim(" \u00b7 would create")
-        elif drifted:
-            result["kind"] = "refresh"
-            result["state"] = yellow("would refresh") + dim(" \u00b7 previous clone kept in mod-backups/")
-        else:
-            result["kind"], result["state"] = "same", dim("already matches (nothing written)")
-        return result
-
-    if dst.exists():
-        # A clone carrying files this run would not produce means an older copy of this
-        # script is running: refuse instead of silently dropping them.
-        extra = sorted({p.name for p in dst.iterdir()} - {p.name for p in staging.iterdir()})
+    output = read_tree(src, source)
+    output[entry] = (source[entry], text.encode("utf-8"))
+    for extra_name, extra_text in EXTRA_FILES.get(name, {}).items():
+        output[Path(extra_name)] = (0o644, extra_text.encode("utf-8"))
+    previous = None
+    if dst.exists() or dst.is_symlink():
+        installed = tree_entries(dst)
+        extra = sorted(set(installed) - set(output))
         if extra:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise Refused(
-                f"the existing clone has files this run would drop ({', '.join(extra)}). "
-                f"An older copy of this script is being run. Update the script, or remove those files on purpose."
-            )
-        if drifted:
-            keep = take_backup(home, dst)
-            result["state"] = yellow("refreshed") + dim(f" \u00b7 previous kept as {keep.relative_to(home)}")
+            raise Refused(f"the existing clone has files this run would drop ({', '.join(map(str, extra))}). "
+                          "Update the script, or remove those files on purpose.")
+        previous = read_tree(dst, installed)
+
+    kind = "new" if previous is None else "same" if previous == output else "refresh"
+    state = {"new": "would create" if dry_run else "created",
+             "same": "already matches (nothing written)",
+             "refresh": "would refresh" if dry_run else "refreshed"}[kind]
+    if kind == "refresh" and dry_run and backup:
+        state += " · previous clone kept in mod-backups/"
+    result = {"mod": name, "clone": dst.name, "rules": report, "sizes": sum(sizes.values()),
+              "unknown": sorted(unknown), "bumps": name in SIZE_MODS, "delta": delta,
+              "syntax": how, "kind": kind, "state": state}
+    return result, dst, output, previous
+
+
+def write_tree(root: Path, output: Tree) -> None:
+    root.mkdir()
+    for relative, content in output.items():
+        target = root / relative
+        if content is None:
+            target.mkdir(parents=True, exist_ok=True)
         else:
-            result["kind"], result["state"] = "same", dim("already matches (rewritten identically)")
-            shutil.rmtree(dst)
-    else:
-        result["kind"], result["state"] = "new", cyan("created")
-    shutil.move(str(staging), str(dst))
-    return result
+            mode, payload = content
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(payload)
+            target.chmod(mode)
 
 
-def changed_lines_exists(dst: Path, new_main: Path) -> bool:
-    old = dst / "main.js"
-    if not old.exists():
-        return False
-    return read_raw(old) != read_raw(new_main)
+def prune_backups(backups: Path, clone: str, latest: Path) -> None:
+    siblings = [p for p in backups.glob(f"{clone}.bak-*") if p != latest and p.is_dir() and not p.is_symlink()]
+    oldest = sorted(siblings, key=lambda p: (p.stat().st_mtime_ns, p.name))[:-2]
+    for stale in oldest:
+        shutil.rmtree(stale, ignore_errors=True)
 
 
-def take_backup(home: Path, dst: Path, keep: int = 3) -> Path:
-    """Move the previous clone outside `mods/` and prune older backups."""
+def install_plans(home: Path, plans: list, *, backup: bool) -> None:
+    changes = [plan for plan in plans if plan[0]["kind"] != "same"]
+    if not changes:
+        return
+    mods = home / "mods"
     backups = home / BACKUP_DIR_NAME
-    backups.mkdir(exist_ok=True)
-    target = backups / f"{dst.name}.bak-{time.strftime('%Y%m%d-%H%M%S')}"
-    if target.exists():
-        shutil.rmtree(target)
-    shutil.move(str(dst), str(target))
-    siblings = sorted(p for p in backups.iterdir() if p.is_dir() and p.name.startswith(f"{dst.name}.bak-"))
-    for old in siblings[:-keep]:
-        shutil.rmtree(old, ignore_errors=True)
-    return target
+    needs_backups = backup and any(previous is not None for _, _, _, previous in changes)
+    if needs_backups and (backups.is_symlink() or (backups.exists() and not backups.is_dir())):
+        raise Refused(f"expected a real backup directory: {backups}")
+    stage = Path(tempfile.mkdtemp(prefix=".refresh-", dir=mods))
+    installed, displaced, retained = [], [], []
+    created_backup_dir = False
+    preserve_stage = False
+    try:
+        for result, dst, output, previous in changes:
+            write_tree(stage / dst.name, output)
+        for _, dst, _, previous in changes:
+            current = read_tree(dst, tree_entries(dst)) if dst.exists() or dst.is_symlink() else None
+            if current != previous:
+                raise Refused(f"clone changed since planning: {dst}")
+        if needs_backups and not backups.exists():
+            backups.mkdir()
+            created_backup_dir = True
+        for result, dst, _, previous in changes:
+            if previous is not None:
+                saved = (backups / f"{dst.name}.bak-{time.strftime('%Y%m%d-%H%M%S')}-{stage.name.removeprefix('.refresh-')}"
+                         if backup else stage / f"{dst.name}.previous")
+                if saved.exists() or saved.is_symlink():
+                    raise Refused(f"backup already exists: {saved}")
+                dst.rename(saved)
+                displaced.append((dst, saved))
+                if backup:
+                    retained.append((dst.name, saved))
+                    result["state"] += f" · previous kept as {saved.relative_to(home)}"
+            (stage / dst.name).rename(dst)
+            installed.append(dst)
+    except (OSError, Refused) as error:
+        rollback_errors = []
+        for dst in reversed(installed):
+            try:
+                dst.rename(stage / dst.name)
+            except OSError as exc:
+                rollback_errors.append(f"{dst}: {exc}")
+        for dst, saved in reversed(displaced):
+            try:
+                if dst.exists() or dst.is_symlink():
+                    raise OSError("destination is occupied")
+                saved.rename(dst)
+            except OSError as exc:
+                rollback_errors.append(f"restore {dst} from {saved}: {exc}")
+        if created_backup_dir:
+            try:
+                backups.rmdir()
+            except OSError:
+                pass
+        if rollback_errors:
+            preserve_stage = True
+            raise Refused(f"{error}; recovery incomplete (staging retained at {stage}): {'; '.join(rollback_errors)}") from error
+        raise Refused(f"{error}; no selected clone was replaced") from error
+    finally:
+        if not preserve_stage:
+            shutil.rmtree(stage, ignore_errors=True)
+    # Trim backups only after every selected clone is committed.
+    for clone, saved in retained:
+        try:
+            prune_backups(backups, clone, saved)
+        except OSError as exc:
+            print(f"warning: could not prune backups for {clone}: {exc}", file=sys.stderr)
 
 
 def migrate_stray_backups(home: Path, apply: bool = True) -> list[str]:
@@ -782,7 +841,7 @@ def main() -> int:
     COLOR = not args.no_color and not os.environ.get("NO_COLOR") and sys.stdout.isatty()
 
     home = Path(args.home).expanduser()
-    if not (home / "mods").is_dir():
+    if (home / "mods").is_symlink() or not (home / "mods").is_dir():
         print(f"{red('error')} {home / 'mods'} not found. Pass --home with the Herdr app home.", file=sys.stderr)
         return 2
 
@@ -794,16 +853,21 @@ def main() -> int:
         print(field("mode", yellow("dry run \u2014 nothing will be written")))
     print()
 
-    names = args.only or list(RULES)
-    results: list[dict] = []
+    names = list(dict.fromkeys(args.only or list(RULES)))
+    plans: list = []
     failures: list[tuple[str, str]] = []
     for name in names:
         try:
-            results.append(clone_one(home, name, dry_run=args.dry_run, backup=not args.no_backup))
-        except Refused as exc:
+            plans.append(plan_clone(home, name, dry_run=args.dry_run, backup=not args.no_backup))
+        except (Refused, OSError) as exc:
             failures.append((name, str(exc)))
-        except OSError as exc:
-            failures.append((name, str(exc)))
+
+    if not failures and not args.dry_run:
+        try:
+            install_plans(home, plans, backup=not args.no_backup)
+        except (Refused, OSError) as exc:
+            failures.append(("transaction", str(exc)))
+    results = [plan[0] for plan in plans if not failures or plan[0]["kind"] == "same"]
 
     for r in results:
         show_mod(r)

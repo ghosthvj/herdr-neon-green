@@ -230,11 +230,13 @@ python refresh-mod-clones.py --home C:\Users\tu-usuario\.config\herdr-app
 python refresh-mod-clones.py --only spaces  # uno solo (repetible)
 ```
 
+`--dry-run` valida las reglas, la sintaxis y los archivos que se perderían sin escribir en el home de Herdr. Al aplicar, un fallo de reemplazo restaura los clones de la misma ejecución; si la restauración también falla, el script informa dónde quedó la copia recuperable. Un clon que coincide en todos sus archivos no se vuelve a escribir. `--no-backup` no guarda copias después de una actualización exitosa, pero conserva los originales mientras se pueda necesitar restaurarlos.
+
 Con colores cuando la salida es un terminal (y texto plano si se redirige, o con `--no-color` / `NO_COLOR=1`).
 Cada mod es un bloque: sus reglas una por línea, los tamaños, el tamaño del parche y el estado.
 
 ```
-herdr mod refresh v1.7
+herdr mod refresh v1.8
   home    /mnt/c/Users/Ghost/.config/herdr-app
   script  19 rules · agents, spaces, tabs, workspace-chrome
 
