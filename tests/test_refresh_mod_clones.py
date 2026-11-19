@@ -169,6 +169,84 @@ class RefreshSafety(unittest.TestCase):
         self.assertIn('already matches', out)
         self.assertEqual(self.snapshot(), before)
 
+class RefreshInstallRecheck(unittest.TestCase):
+    """Herdr writes into its mods while this runs; the pre-install re-check compares bytes only."""
+
+    root = Path(__file__).resolve().parents[1]
+    fixture = root / 'tests/fixtures/herdr-v0.1.16'
+    flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+
+    def build_home(self, directory):
+        home = Path(directory) / 'home'
+        (home / 'layouts').mkdir(parents=True)
+        (home / 'layouts/my-green.json').write_bytes(b'{"content":{"mod":"activity-green"}}\n')
+        for name in ('agents', 'tabs'):
+            target = home / 'mods' / name / 'main.js'
+            target.parent.mkdir(parents=True)
+            target.write_bytes((self.fixture / f'{name}.js').read_bytes())
+        return home
+
+    def run_refresh(self, home, drift=None):
+        write_tree, fired = refresh.write_tree, []
+
+        def hooked(target_root, output):
+            write_tree(target_root, output)
+            if drift is not None and not fired:
+                fired.append(True)
+                drift(home)
+
+        refresh.write_tree = hooked
+        argv, out, err = sys.argv, io.StringIO(), io.StringIO()
+        sys.argv = ['refresh-mod-clones.py', '--home', str(home), '--no-color', *self.flags]
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = refresh.main()
+        finally:
+            sys.argv = argv
+            refresh.write_tree = write_tree
+        return code, out.getvalue(), err.getvalue(), bool(fired)
+
+    def arm(self, home):
+        for name in ('agents', 'tabs', 'activity'):
+            main = home / 'mods' / f'{name}-green' / 'main.js'
+            main.write_bytes(main.read_bytes() + b'\n// local tweak\n')
+
+    def test_mode_change_between_planning_and_install_is_not_a_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = self.build_home(directory)
+            self.assertEqual(self.run_refresh(home)[0], 0)
+            self.arm(home)
+
+            def herdr_chmods(target):
+                os.chmod(target, 0o700)
+                for path in sorted(target.rglob('*')):
+                    os.chmod(path, 0o700 if path.is_dir() else 0o600)
+
+            code, out, err, fired = self.run_refresh(
+                home, lambda _home: [herdr_chmods(home / 'mods' / f'{name}-green') for name in ('agents', 'tabs', 'activity')])
+            self.assertTrue(fired)
+            self.assertEqual((code, err), (0, ''), out)
+            self.assertNotIn('clone changed since planning', out)
+            self.assertRegex(out, r'refreshed\s+3')
+
+    def test_content_change_between_planning_and_install_still_refuses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = self.build_home(directory)
+            self.assertEqual(self.run_refresh(home)[0], 0)
+            self.arm(home)
+
+            code, out, err, fired = self.run_refresh(
+                home, lambda h: (h / 'mods/tabs-green/main.js').write_bytes(b'// herdr rewrote this\n'))
+            self.assertTrue(fired)
+            self.assertEqual((code, err), (1, ''), out)
+            self.assertIn('clone changed since planning', out)
+            self.assertIn('no selected clone was replaced', out)
+            self.assertEqual((home / 'mods/tabs-green/main.js').read_bytes(), b'// herdr rewrote this\n')
+            for name in ('agents', 'activity'):
+                self.assertTrue((home / 'mods' / f'{name}-green/main.js').read_bytes().endswith(b'// local tweak\n'))
+            self.assertFalse((home / 'mod-backups').exists())
+
+
 class RefreshModeDrift(unittest.TestCase):
     """Permission bits are not portable (a Windows drive under WSL reports none); only bytes decide."""
 

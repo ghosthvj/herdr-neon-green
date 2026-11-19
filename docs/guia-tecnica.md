@@ -241,7 +241,7 @@ Con colores cuando la salida es un terminal (y texto plano si se redirige, o con
 Cada mod es un bloque: sus reglas una por línea, los tamaños, el tamaño del parche y el estado.
 
 ```
-herdr mod refresh v1.12
+herdr mod refresh v1.13
   home    /mnt/c/Users/Ghost/.config/herdr-app
   script  19 rules · agents, spaces, tabs, workspace-chrome
 
