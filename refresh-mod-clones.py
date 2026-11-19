@@ -459,7 +459,7 @@ CLONE_SUFFIX = "-green"
 
 # Bump on every change: a stale copy silently regenerates older clones, which is how
 # the rose and the sort modes disappeared once. Compare it in the header before trusting a run.
-VERSION = "1.11"
+VERSION = "1.12"
 BACKUP_DIR_NAME = "mod-backups"
 # `agents-green.bak-20261115-191951`, the shape an earlier version wrote into mods/.
 BACKUP_RE = re.compile(r"\.bak-\d{8}-\d{6}$")
@@ -637,6 +637,11 @@ def tree_entries(root: Path) -> dict[Path, int | None]:
 
 # A tree records directory entries as None and file entries as (mode, bytes).
 Tree = dict[Path, tuple[int, bytes] | None]
+
+
+def contents(tree: Tree) -> dict[Path, bytes | None]:
+    """Permission bits are not portable (a Windows drive in WSL reports none), so compare bytes."""
+    return {path: None if value is None else value[1] for path, value in tree.items()}
 
 
 def read_tree(root: Path, entries: dict[Path, int | None]) -> Tree:
@@ -1363,13 +1368,13 @@ def finish_plan(result: dict, dst: Path, output: Tree, *, dry_run: bool, backup:
         for name in portable:
             path = Path(name)
             current, desired = previous.get(path), output.get(path)
-            if (current is not None and desired is not None and current[0] == desired[0]
+            if (current is not None and desired is not None
                     and current[1].replace(b"\r\n", b"\n") == desired[1]):
                 output[path] = current
 
     # Generated files are Herdr's, so they never decide whether a clone matches.
-    planned = without_generated(output)
-    kind = "new" if previous is None else "same" if previous == planned else "refresh"
+    planned = contents(without_generated(output))
+    kind = "new" if previous is None else "same" if contents(previous) == planned else "refresh"
     state = {"new": "would create" if dry_run else "created",
              "same": "already matches (nothing written)",
              "refresh": "would refresh" if dry_run else "refreshed"}[kind]
@@ -1389,7 +1394,10 @@ def write_tree(root: Path, output: Tree) -> None:
             mode, payload = content
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(payload)
-            target.chmod(mode)
+            try:
+                target.chmod(mode)
+            except OSError:
+                pass  # A Windows drive may refuse POSIX modes; the bytes are what matter.
 
 
 def backup_destination(backups: Path, clone: str) -> Path:

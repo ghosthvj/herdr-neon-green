@@ -494,3 +494,24 @@ class RefreshCanonical(unittest.TestCase):
             self.assertIn('nested/extra.js', result.stdout)
             self.assertNotIn('herdr.d.ts', result.stdout)
             self.assertEqual(snapshot(), before)
+
+
+    def test_permission_bits_alone_do_not_trigger_a_refresh(self):
+        # Windows drives (WSL /mnt/c) do not keep POSIX modes; the same content must settle.
+        import os
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            self.prepare_activity_layout(home)
+            flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+            self.assertEqual(self.run_refresh(home, *flags).returncode, 0)
+            for path in [home / 'mods/agents-green/activity-probe.js', *(home / 'mods/activity-green').iterdir()]:
+                os.chmod(path, 0o777)
+            def snapshot():
+                return {p.relative_to(home): p.read_bytes() for p in home.rglob('*') if p.is_file()}
+            before = snapshot()
+            for options in (('--dry-run',), ()):
+                result = self.run_refresh(home, *flags, *options)
+                self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
+                self.assertIn('already matches 3', result.stdout)
+                self.assertEqual(snapshot(), before)
+            self.assertFalse((home / 'mod-backups').exists())
