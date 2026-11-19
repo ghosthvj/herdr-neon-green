@@ -247,6 +247,27 @@ class RefreshInstallRecheck(unittest.TestCase):
             self.assertFalse((home / 'mod-backups').exists())
 
 
+    def test_mixed_mode_and_content_drift_refuses_and_leaves_no_staging(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = self.build_home(directory)
+            self.assertEqual(self.run_refresh(home)[0], 0)
+            self.arm(home)
+
+            def drift(h):
+                os.chmod(h / 'mods/agents-green', 0o700)
+                (h / 'mods/tabs-green/main.js').write_bytes(b'// herdr rewrote this\n')
+
+            code, out, err, fired = self.run_refresh(home, drift)
+            self.assertTrue(fired)
+            self.assertEqual((code, err), (1, ''), out)
+            self.assertIn('clone changed since planning', out)
+            self.assertIn('no selected clone was replaced', out)
+            self.assertEqual(sorted(p.name for p in (home / 'mods').glob('.refresh-*')), [])
+            self.assertFalse((home / 'mod-backups').exists())
+            self.assertTrue((home / 'mods/agents-green/main.js').read_bytes().endswith(b'// local tweak\n'))
+            self.assertTrue((home / 'mods/activity-green/main.js').read_bytes().endswith(b'// local tweak\n'))
+
+
 class RefreshModeDrift(unittest.TestCase):
     """Permission bits are not portable (a Windows drive under WSL reports none); only bytes decide."""
 
