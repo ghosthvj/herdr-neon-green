@@ -1313,7 +1313,8 @@ def plan_clone(home: Path, name: str, *, dry_run: bool, backup: bool) -> tuple[d
         output[helper] = (0o644, embedded_resource("mods/agents-green/activity-probe.js"))
     result = {"mod": name, "clone": dst.name, "rules": report, "sizes": sum(sizes.values()),
               "unknown": sorted(unknown), "bumps": name in SIZE_MODS, "delta": delta, "syntax": how}
-    return finish_plan(result, dst, output, dry_run=dry_run, backup=backup)
+    portable = ("activity-probe.js",) if name == "agents" else ()
+    return finish_plan(result, dst, output, dry_run=dry_run, backup=backup, portable=portable)
 
 
 ACTIVITY_FILES = ("main.js", "model.js", "mod.json", "activity.svg")
@@ -1334,10 +1335,11 @@ def plan_activity(home: Path, *, dry_run: bool, backup: bool) -> tuple[dict, Pat
             raise Refused(f"Activity {name} does not parse ({how})")
     result = {"mod": "activity", "clone": dst.name, "rules": [], "sizes": 0,
               "unknown": [], "bumps": False, "delta": 0, "syntax": how}
-    return finish_plan(result, dst, output, dry_run=dry_run, backup=backup)
+    return finish_plan(result, dst, output, dry_run=dry_run, backup=backup, portable=ACTIVITY_FILES)
 
 
-def finish_plan(result: dict, dst: Path, output: Tree, *, dry_run: bool, backup: bool) -> tuple[dict, Path, Tree, Tree | None]:
+def finish_plan(result: dict, dst: Path, output: Tree, *, dry_run: bool, backup: bool,
+                portable: tuple[str, ...] = ()) -> tuple[dict, Path, Tree, Tree | None]:
     previous = None
     if dst.exists() or dst.is_symlink():
         installed = tree_entries(dst)
@@ -1346,6 +1348,14 @@ def finish_plan(result: dict, dst: Path, output: Tree, *, dry_run: bool, backup:
             raise Refused(f"the existing clone has files this run would drop ({', '.join(map(str, extra))}). "
                           "Update the script, or remove those files on purpose.")
         previous = read_tree(dst, installed)
+        # Keep an installed bundled resource when only its checkout newline style differs.
+        # Other files, content changes and mode changes still require exact equality.
+        for name in portable:
+            path = Path(name)
+            current, desired = previous.get(path), output.get(path)
+            if (current is not None and desired is not None and current[0] == desired[0]
+                    and current[1].replace(b"\r\n", b"\n") == desired[1]):
+                output[path] = current
 
     kind = "new" if previous is None else "same" if previous == output else "refresh"
     state = {"new": "would create" if dry_run else "created",

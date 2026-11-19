@@ -303,6 +303,26 @@ class RefreshCanonical(unittest.TestCase):
                         self.assertEqual(snapshot(), before)
 
 
+    def test_embedded_resources_keep_installed_crlf_when_content_matches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            self.prepare_activity_layout(home)
+            flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+            result = self.run_refresh(home, *flags)
+            self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
+            files = [home / 'mods/agents-green/activity-probe.js', *sorted((home / 'mods/activity-green').iterdir())]
+            for file in files:
+                file.write_bytes(file.read_bytes().replace(b'\n', b'\r\n'))
+            def snapshot():
+                return {p.relative_to(home): (p.stat().st_ino, p.stat().st_mtime_ns,
+                        p.read_bytes() if p.is_file() else None) for p in home.rglob('*')}
+            before = snapshot()
+            for options in (('--dry-run',), ()):
+                result = self.run_refresh(home, *flags, *options)
+                self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
+                self.assertEqual(result.stdout.count('already matches (nothing written)'), 3, result.stdout)
+                self.assertEqual(snapshot(), before)
+
     def test_embedded_bundle_matches_its_source_files(self):
         import subprocess
 
