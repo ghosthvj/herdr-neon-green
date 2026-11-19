@@ -1443,7 +1443,9 @@ def install_plans(home: Path, plans: list, *, backup: bool) -> None:
             write_tree(stage / dst.name, output)
         for _, dst, _, previous in changes:
             current = read_tree(dst, without_generated(tree_entries(dst))) if dst.exists() or dst.is_symlink() else None
-            if current != previous:
+            same = (current is None and previous is None) or (
+                current is not None and previous is not None and contents(current) == contents(previous))
+            if not same:
                 raise Refused(f"clone changed since planning: {dst}")
         if needs_backups and not backups.exists():
             backups.mkdir()

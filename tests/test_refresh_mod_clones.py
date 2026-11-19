@@ -156,6 +156,85 @@ class RefreshSafety(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
 
 
+    def test_install_tolerates_a_filesystem_that_refuses_chmod(self):
+        refused = OSError(22, 'Invalid argument')
+        with patch.object(Path, 'chmod', side_effect=refused):
+            code, out, err = self.call('--only', 'tabs')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertEqual((self.mods / 'tabs-green/main.js').read_bytes(), b'const updated = 1;\r\n')
+        before = self.snapshot()
+        with patch.object(Path, 'chmod', side_effect=refused):
+            code, out, err = self.call('--only', 'tabs')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('already matches', out)
+        self.assertEqual(self.snapshot(), before)
+
+class RefreshModeDrift(unittest.TestCase):
+    """Permission bits are not portable (a Windows drive under WSL reports none); only bytes decide."""
+
+    root = Path(__file__).resolve().parents[1]
+    fixture = root / 'tests/fixtures/herdr-v0.1.16'
+
+    def run_refresh(self, home, *args):
+        import subprocess
+        return subprocess.run([sys.executable, '-B', str(self.root / 'refresh-mod-clones.py'),
+                               '--home', str(home), '--no-color', *args], capture_output=True, text=True)
+
+    def build_home(self, root):
+        home = Path(root) / 'home'
+        (home / 'layouts').mkdir(parents=True)
+        (home / 'layouts/my-green.json').write_bytes(b'{"content":{"mod":"activity-green"}}\n')
+        for name in ('agents', 'tabs'):
+            target = home / 'mods' / name / 'main.js'
+            target.parent.mkdir(parents=True)
+            target.write_bytes((self.fixture / f'{name}.js').read_bytes())
+        (home / 'mods/tabs/empty.txt').write_bytes(b'')
+        (home / 'mods/tabs/nested').mkdir()
+        (home / 'mods/tabs/nested/a.txt').write_bytes(b'a\n')
+        return home
+
+    def chmod_tree(self, root, files, directories):
+        for path in sorted(root.rglob('*'), key=lambda p: (p.is_dir(), -len(p.parts))):
+            os.chmod(path, directories if path.is_dir() else files)
+
+    def snapshot(self, home):
+        return {path.relative_to(home): (path.lstat().st_ino, path.read_bytes() if path.is_file() else None)
+                for path in Path(home).rglob('*')}
+
+    def test_directory_and_source_mode_drift_does_not_refresh(self):
+        flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+        with tempfile.TemporaryDirectory() as directory:
+            home = self.build_home(directory)
+            self.assertEqual(self.run_refresh(home, *flags).returncode, 0)
+            self.chmod_tree(home / 'mods/tabs-green', 0o644, 0o755)
+            self.chmod_tree(home / 'mods/tabs', 0o600, 0o700)
+            before = self.snapshot(home)
+            for options in (('--dry-run',), ()):
+                result = self.run_refresh(home, *flags, *options)
+                self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
+                self.assertIn('already matches 3', result.stdout)
+                self.assertEqual(self.snapshot(home), before)
+            self.assertEqual((home / 'mods/tabs-green/empty.txt').read_bytes(), b'')
+            self.assertEqual((home / 'mods/tabs-green/nested/a.txt').read_bytes(), b'a\n')
+            self.assertFalse((home / 'mod-backups').exists())
+
+    def test_mode_drift_does_not_hide_real_content_drift(self):
+        flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+        with tempfile.TemporaryDirectory() as directory:
+            home = self.build_home(directory)
+            self.assertEqual(self.run_refresh(home, *flags).returncode, 0)
+            self.chmod_tree(home / 'mods/tabs-green', 0o700, 0o700)
+            inode = (home / 'mods/tabs-green').stat().st_ino
+            edited = home / 'mods/activity-green/model.js'
+            edited.write_bytes(b'// locally edited\n')
+            result = self.run_refresh(home, *flags)
+            self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
+            self.assertIn('refreshed       1', result.stdout)
+            self.assertIn('already matches 2', result.stdout)
+            self.assertEqual((home / 'mods/tabs-green').stat().st_ino, inode)
+            self.assertEqual(edited.read_bytes(), (self.root / 'mods/activity-green/model.js').read_bytes())
+
+
 class RefreshCanonical(unittest.TestCase):
     root = Path(__file__).resolve().parents[1]
     fixture = root / 'tests/fixtures/herdr-v0.1.16'
