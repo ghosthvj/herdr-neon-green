@@ -12,11 +12,13 @@ mods y cómo diagnosticar problemas o volver atrás. La paleta está documentada
 | `themes/` | `verde-neon-cyber` y `verde-neon-elegant`: fondo, texto, cursor, selección, 16 ANSI y los 18 slots de chrome | Sí |
 | [`gentle-shell/themes/verde-neon-cyber.json`](../gentle-shell/themes/verde-neon-cyber.json) | `Neon-Green`: tema para Gentle Shell con la paleta Cyber de Herdr | No |
 | `layouts/my-green.json` | Layout propio, clonado de `main`: marco de foco de 2 px, radio 2 y el panel de Issues conectado | Sí |
+| `backgrounds/matrix-rain.png` | Lluvia de katakana que se ve detrás de los terminales gracias a `terminal_opacity` | Sí |
 | `settings.json` | Activa el tema, fija las fuentes y el tamaño | Sí |
 | `mods/*-green/` | Cuatro clones de mods de Herdr con el sidebar en `--surface`, la rosa de gentle-shell, el modo de orden `Zones` y el botón de Issues | Sí |
 | `mods/issues/` | [herdr-issues](https://github.com/jankeesvw/herdr-issues) (MIT), **sin modificar** | Sí |
 | — (no viven acá) | [better-files](https://github.com/munza/herdr-mods/tree/main/better-files) y [better-changes](https://github.com/munza/herdr-mods/tree/main/better-changes) (Apache-2.0): el árbol de archivos y el panel Git que usa el layout | Sí, se bajan de su repo |
 | `refresh-mod-clones.py` | Re-clona y re-parchea los cuatro mods desde el Herdr instalado | No (es una herramienta) |
+| [`tools/make-matrix-rain.py`](../tools/make-matrix-rain.py) | Genera `backgrounds/matrix-rain.png` desde una semilla | No (es una herramienta) |
 | `design/agents-panel/` | Tres tableros de gentle-design para el panel de agentes: estado al borde, tabla monoespaciada y prioridad por atención | No |
 | `design-system/myDESIGN.md` | El sistema de diseño del que salen todos los colores | No |
 
@@ -86,6 +88,49 @@ también `rowHeight` en `spaces-green/main.js`.
 Las tallas de la tarjeta se escriben en la regla con los valores **pre-bump**: la tarjeta pide 11.5/12/14/9
 en el clon, así que la regla dice 10/10.5/14/9. `text_size(14)` y `text_size(9)` no están en `SIZE_MAP` y
 quedan como se escriben; `10` → 11.5 y `10.5` → 12 sí se mueven.
+
+### El fondo Matrix detrás de la terminal
+
+`layouts/my-green.json` pinta `backgrounds/matrix-rain.png` en el nodo raíz y baja `terminal_opacity` a
+`0.62`: Herdr pinta el fondo del terminal con esa opacidad, así que la lluvia se ve a través del texto. El
+marco de pane del layout usa `"background": "#04080a00"` — un `#rrggbbaa` con alfa 0 — porque el fondo del
+marco es opaco por defecto y taparía la imagen.
+
+| Ajuste | Valor | Qué hace |
+|---|---|---|
+| `background` (raíz) | `{ "image": "backgrounds/matrix-rain.png", "fit": "cover" }` | La imagen, resuelta contra el home de Herdr |
+| `terminal_opacity` (raíz) | `0.62` | Cuánto se ve: `0.55` fuerte, `0.7` apenas |
+| `background` del pane (`content.pane`) | `#04080a00` | Deja pasar la imagen detrás de cada terminal |
+
+**No puede animarse hoy.** Herdr pinta el fondo de un nodo con `paint()`
+(`src/window.rs`): un `img()` sin `id`, y GPUI sólo hace correr una animación cuando la imagen tiene
+`id` —`background_images_stay_warm_and_release_animations` lo fija con el mensaje "a still background
+must not keep animation pixels"—. Un GIF o WebP animado usado como fondo muestra sólo el primer cuadro.
+La animación sí existe en los mods (`frames()`, `loop()`), pero vive dentro de un bloque del layout o en un
+overlay encima de todo, nunca detrás de los terminales. Si Herdr alguna vez le da `id` al fondo, el PNG se
+reemplaza por el WebP y no hay nada más que tocar.
+
+Para regenerarlo con la misma semilla (misma imagen byte a byte):
+
+```sh
+uv run --with pillow python tools/make-matrix-rain.py
+```
+
+Los kana necesitan una fuente con katakana; sin una, el script dibuja latinos, dígitos y símbolos
+(`--glyphs`). El asset publicado se generó con IPAexGothic (`--font ruta/ipaexg.ttf`,
+<https://moji.or.jp/ipafont/>). `--density`, `--min-drops`/`--max-drops`, `--min-length`/`--max-length`,
+`--intensity`, `--glow` y `--cell-width`/`--cell-height` ajustan densidad, largo del rastro y brillo.
+Dos reglas, no detalles, y `tests/test_make_matrix_rain.py` las sostiene:
+
+- **Densidad:** entre 1,8 % y 3 % de los píxeles muestran glifo, con al menos 0,3 % de cabezas brillantes.
+  Los dos extremos son veredictos del usuario: 0,5 % se leía como negro ("casi no se ve") y 3,2 % como
+  "muy poblado". Hoy da 2,14 % de glifo y 0,45 % de cabezas.
+- **Contraste:** el glifo más brillante compuesto con `terminal_opacity` deja el texto blanco en 4,5:1 o más
+  (WCAG AA). Hoy da 6,46:1, con glifos de 26 px y cabezas casi blancas. Si subís `--intensity` o bajás la
+  opacidad, el test avisa antes que el ojo.
+
+La cuenta se hace con el histograma de la imagen original. Medirla sobre una copia reducida infla el número
+(el remuestreo emborrona los glifos): la primera vez dio 3,5 % en vez de 2,1 %.
 
 ### Los mods `better-files` y `better-changes` (terceros, no incluidos)
 

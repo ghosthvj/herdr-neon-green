@@ -1,13 +1,13 @@
 # herdr-neon-green
 
-Personalización verde neón para [Herdr](https://github.com/herdrdev/herdr-app): dos temas, el layout `my-green`, mods para la barra lateral y un panel de GitHub Issues. Incluye un tema a juego para Gentle Shell.
+Personalización verde neón para [Herdr](https://github.com/herdrdev/herdr-app): dos temas, el layout `my-green`, mods para la barra lateral, un panel de GitHub Issues y un fondo Matrix que se ve detrás de los terminales. Incluye un tema a juego para Gentle Shell.
 
 ![Herdr con el layout my-green y el tema Neon-Green de Gentle Shell](docs/herdr-neon-green.png)
 
 ## Instalar en Herdr
 
 1. Descarga este repositorio con **Code → Download ZIP** o clónalo con `git clone https://github.com/ghosthvj/herdr-neon-green.git`.
-2. Haz una copia de tu configuración actual. Copia `themes/`, `layouts/`, `mods/` y `settings.json` al directorio de configuración de Herdr, conservando la estructura. No copies `gentle-shell/` ahí.
+2. Haz una copia de tu configuración actual. Copia `themes/`, `layouts/`, `mods/`, `backgrounds/` y `settings.json` al directorio de configuración de Herdr, conservando la estructura. No copies `gentle-shell/` ahí.
 
    | Sistema | Directorio de Herdr |
    |---|---|
@@ -15,6 +15,12 @@ Personalización verde neón para [Herdr](https://github.com/herdrdev/herdr-app)
    | Linux y macOS | `~/.config/herdr-app/` |
 
 3. En Herdr, usa `Ctrl+Shift+L` hasta llegar a `my-green`. En **Settings → Look**, elige `verde-neon-cyber` o `verde-neon-elegant`.
+
+## Fondo Matrix
+
+`backgrounds/matrix-rain.png` es la lluvia de katakana que se ve detrás de los terminales. Se ajusta con `terminal_opacity` en `layouts/my-green.json`: más bajo (`0.55`) hay más lluvia, más alto (`0.7`) menos. Para quitarla, pon el `background` del nodo raíz en `"canvas"` y borra `terminal_opacity`.
+
+Es una imagen fija, no una animación: el fondo animado todavía no existe en Herdr. Para regenerarla y para el detalle técnico, mira la [guía técnica](docs/guia-tecnica.md#el-fondo-matrix-detrás-de-la-terminal).
 
 ## Descargar los mods externos
 
