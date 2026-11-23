@@ -104,7 +104,7 @@
                     "height": 30,
                     "position": "top"
                   },
-                  "background": "background",
+                  "background": "#04080a00",
                   "border": {
                     "width": 1,
                     "color": "border"
@@ -184,7 +184,11 @@
       "resizable": false
     }
   ],
-  "background": "canvas",
+  "background": {
+    "image": "backgrounds/matrix-rain.png",
+    "fit": "cover"
+  },
+  "terminal_opacity": 0.62,
   "terminal_padding": [
     14,
     12
