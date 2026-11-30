@@ -11,13 +11,14 @@ mods y cómo diagnosticar problemas o volver atrás. La paleta está documentada
 |---|---|---|
 | `themes/` | `verde-neon-cyber` y `verde-neon-elegant`: fondo, texto, cursor, selección, 16 ANSI y los 18 slots de chrome | Sí |
 | [`gentle-shell/themes/verde-neon-cyber.json`](../gentle-shell/themes/verde-neon-cyber.json) | `Neon-Green`: tema para Gentle Shell con la paleta Cyber de Herdr | No |
-| `layouts/my-green.json` | Layout propio, clonado de `main`: marco de foco de 2 px, radio 2 y el panel de Issues conectado | Sí |
+| `layouts/my-green.json` | Layout propio, clonado de `main`: marco de foco de 2 px, radio 2 y los paneles de Files, Changes y GitHub conectados | Sí |
 | `backgrounds/matrix-rain.png` | Lluvia de katakana que se ve detrás de los terminales gracias a `terminal_opacity` | Sí |
 | `settings.json` | Activa el tema, fija las fuentes y el tamaño | Sí |
-| `mods/*-green/` | Cuatro clones de mods de Herdr con el sidebar en `--surface`, la rosa de gentle-shell, el modo de orden `Zones` y el botón de Issues | Sí |
-| `mods/issues/` | [herdr-issues](https://github.com/jankeesvw/herdr-issues) (MIT), **sin modificar** | Sí |
+| `mods/*-green/` | Cuatro clones de mods de Herdr con el sidebar en `--surface`, la rosa de gentle-shell, el modo de orden `Zones` y el botón de GitHub | Sí |
+| `mods/github/` y `mods/git/` | [herdr-github](https://github.com/alarboulletmarin/herdr-github) (MIT): panel de GitHub y diálogo de cambios. **No se incluyen acá**, se bajan de su repo y se les aplican dos parches | Sí, se bajan de su repo |
+| `mods/issues/` | Retirado: el panel de [herdr-issues](https://github.com/jankeesvw/herdr-issues) que usaba este layout ya no se incluye | No |
 | — (no viven acá) | [better-files](https://github.com/munza/herdr-mods/tree/main/better-files) y [better-changes](https://github.com/munza/herdr-mods/tree/main/better-changes) (Apache-2.0): el árbol de archivos y el panel Git que usa el layout | Sí, se bajan de su repo |
-| `refresh-mod-clones.py` | Re-clona y re-parchea los cuatro mods desde el Herdr instalado | No (es una herramienta) |
+| `refresh-mod-clones.py` | Re-clona y re-parchea los cuatro mods desde el Herdr instalado, e instala el layout, los temas y `settings.json` en una máquina limpia | No (es una herramienta) |
 | [`tools/make-matrix-rain.py`](../tools/make-matrix-rain.py) | Genera `backgrounds/matrix-rain.png` desde una semilla | No (es una herramienta) |
 | `design/agents-panel/` | Tres tableros de gentle-design para el panel de agentes: estado al borde, tabla monoespaciada y prioridad por atención | No |
 | `design-system/myDESIGN.md` | El sistema de diseño del que salen todos los colores | No |
@@ -36,12 +37,11 @@ de configuración.
 | `settings.json` | Activa Cyber, fija `font: JetBrains Mono` y `ui_font: Segoe UI` | Sí |
 | `layouts/.state/main.json` | Elige el tema del layout `main` (dark→Cyber, light→Elegant) y ajusta el marco de pane a `radius: 2.0`, `border`/`focus` 1.5 | Opcional — ver abajo |
 | `layouts/my-green.json` | Layout propio clonado de `main`: marco de pane con foco de 2 px y el panel de agents apuntando al mod clonado | Opcional — ver abajo |
-| `mods/agents-green/` | Clon del mod `agents`: fondo en `surface`, fila enfocada en `raised`, la rosa de gentle-shell y un tercer modo de orden, `Zones` | Opcional — requiere el layout |
+| `mods/agents-green/` | Clon del mod `agents`: fondo en `surface`, fila enfocada en `raised`, la rosa de gentle-shell, un tercer modo de orden, `Zones`, y el sondeo de subagentes de Gentle Shell (`activity-probe.js`) | Opcional — requiere el layout |
 | `mods/spaces-green/` | Clon del mod `spaces`: fondo en `surface` y cada space como **tarjeta** de tres líneas — chip de color, rama con `↑/↓` y el agente que lo trabaja—, con borde de estado a la izquierda y separadores de máquina en versalitas. Activo en `raised` | Opcional — requiere el layout |
 | `mods/workspace-chrome-green/` | Clon del mod `workspace-chrome`: brand (logo) y footer (Settings / Add machine) en `surface` | Opcional — requiere el layout |
-| `mods/issues/` | Mod de terceros [herdr-issues](https://github.com/jankeesvw/herdr-issues) (MIT): panel de GitHub issues. **Sin modificar** | Opcional — ver abajo |
 | — (no incluidos) | Mods de terceros [better-files](https://github.com/munza/herdr-mods/tree/main/better-files) y [better-changes](https://github.com/munza/herdr-mods/tree/main/better-changes) (Apache-2.0): árbol de archivos y panel Git. No se copian acá, se instalan desde su repo | Opcional — requiere el layout, ver abajo |
-| `mods/tabs-green/` | Clon del mod `tabs`: agrega el botón **Issues** después de `Changes` y antes de los controles de ventana, más su ícono | Opcional — requiere el layout |
+| `mods/tabs-green/` | Clon del mod `tabs`: agrega el botón **GitHub** después de `Changes` y antes de los controles de ventana, reusando el ícono del mod upstream | Opcional — requiere el layout |
 
 ### Ajustes de la segunda pasada
 
@@ -178,86 +178,51 @@ re-rendered*. Si pasa, se baja ese número en el `mod.json` **instalado** (no en
 **Versión:** probados contra Herdr 0.1.16 en este setup; el repo de munza declara layouts clonados de
 0.1.13, así que conviene revisar `herdr.d.ts` si algo deja de andar tras una actualización.
 
-### El mod `issues` (tercero, sin modificar)
+### Los mods `github` y `git` (terceros, con un parche de claves)
 
-- **Proyecto:** https://github.com/jankeesvw/herdr-issues
-- **Autor:** jankeesvw · **Licencia:** MIT
-- **Estado local:** copia sin ningún cambio, así que se actualiza re-copiando la carpeta desde el repo.
-- **Clonar:** `git clone https://github.com/jankeesvw/herdr-issues`
+Son dos mods de [`alarboulletmarin/herdr-github`](https://github.com/alarboulletmarin/herdr-github) (MIT) que
+**este repo no incluye**: se descargan de su upstream y sobre esa copia hay que aplicar **dos parches locales**,
+descritos abajo. Viven en `.gitignore`, igual que los de `munza/herdr-mods`.
 
-Se copia la carpeta `mods/issues` del repo al home de Herdr. **No usar symlink**: en Windows requiere
-Developer Mode o admin, y además Herdr no carga imágenes desde una carpeta de mod symlinkeada (por eso el
-mod guarda íconos y avatares en `data/issues/`).
+`mods/github` es el panel: issues, pull requests con draft/review/checks, CI con re-ejecución, milestones,
+projects, repos y briefs para agentes. `mods/git` es el diálogo de cambios: stage por archivo, carpeta o hunk,
+commit, amend, fetch/pull/push, stash e historial.
 
-**Precondición:** el CLI de GitHub instalado y logueado (`gh auth status`) en la máquina de cada space. Para
-spaces remotos, el mod ejecuta `gh` **en esa máquina**, así que también tiene que estar logueado allá.
+Del tercer mod del upstream, `tabs-github`, **no se copió nada**: su bloque `tabs` reemplazaría `tabs-green` y con él el paso `chrome → surface`. El botón de GitHub vive en `tabs-green`.
 
-**Y tiene que ser un `gh` reciente.** El mod pide `stateReason` y `closedByPullRequestsReferences`; un `gh`
-viejo responde `Unknown JSON field: "stateReason"` en el panel. Medido: **2.46.0 no los tiene, 2.97.0 y
-2.104.0 sí**. Debian trixie trae 2.46.0 en su repo estable y `apt upgrade` **nunca** lo va a subir a 2.10x
-(Debian congela versiones por release), así que hay que instalarlo desde el `.deb` oficial de
-[cli.github.com/packages](https://cli.github.com/packages) o agregando ese repo a apt.
+**El parche.** El upstream guarda en `localStorage` la clave `spaces` con un slug por space, y `repos` con un slug por repo. El mod `issues` hoy retirado ya usaba `spaces`, pero guardando `{repo, on}`, y esas dos formas no se leen entre sí: con las dos instaladas, la última en escribir dejaba a la otra con un panel vacío. Por eso `mods/github/main.js` lee y escribe `github.spaces` y `github.repos` en lugar de `spaces` y `repos`. Son las cuatro apariciones de `remembered("spaces")`, `remembered("repos")`, `keep("spaces"` y `keep("repos"`.
 
-Comprobación rápida antes de culpar al mod:
+**El segundo parche, en `follow()`.** El upstream devolvía antes de leer el remoto cuando el space tenía máquina
+(`if (!cwd || on) return`), así que un terminal en WSL o en otra máquina quedaba siempre en "No repository".
+`repoOf(cwd, on)` ya pasaba `on` a `exec`, así que la condición ahora es `if (!cwd) return`. Está reportado
+upstream en [alarboulletmarin/herdr-github#6](https://github.com/alarboulletmarin/herdr-github/pull/6), que
+incluye su propio test; en la copia local hay que aplicar el cambio a mano.
 
-```
-gh __complete issue list --json "" | grep stateReason   # vacío = gh viejo
-```
+Si volvés a copiar el upstream, hay que volver a aplicar los dos parches: las cuatro referencias de claves y
+la condición de `follow()`.
 
-**Probar sin tocar el layout:**
+**Cómo queda conectado.**
 
-```
-herdr-app do pane.split --direction right --mod issues
-```
+- El stack `panel-body` de `layouts/my-green.json` tiene tres hijos: `files`, `changes` y `github`.
+- `mods/tabs-green/main.js` guarda `"github"` en la lista `enabled` (sin eso, `syncPanel()` cerraría el panel
+  solo en el siguiente render) y un `.when(Boolean(find(root, "github")), …)` con el botón: **que el layout
+  tenga el bloque**, no una preferencia guardada.
+- El ícono se lee de `mods/github/icons/github.svg`, el mismo criterio con el que la barra ya lee
+  `mods/files/file.svg` y `mods/changes/changes.svg`. Por eso `tabs-green` no gana ningún archivo nuevo y
+  `refresh-mod-clones.py` no cambia de reglas: su bundle sigue igual, sólo con el `main.js` regenerado.
+- `mods/git` **no tiene bloque en el layout**: `mods/github/actions.js` lo abre como overlay
+  (`openOverlay({ mod: "git", … })`). La pestaña Changes sigue siendo `better-changes`.
 
-`mod.json` es `{ "place": "none" }`: el mod no aparece en ningún menú, sólo se ve cuando lo abrís así o
-cuando un layout lo referencia.
+**Lo que no hace `refresh-mod-clones.py`.** El script bundlea sólo el set `-green`: un refresco deja estas dos
+carpetas intactas, pero tampoco las actualiza. Quedan como los copiaste. La conducta descrita más abajo en
+Mantenimiento sólo rige para ese set: si el upstream cambia, toca recopiarlo a mano.
 
-**Ya está integrado.** El botón no es un bloque suelto en el layout: vive **dentro** del mod `tabs`, porque
-los controles de ventana (minimizar, maximizar, cerrar) los dibuja ese mod en su extremo derecho. Un bloque
-puesto después de `tabs` en la fila siempre cae a la derecha de ✕.
-
-Se resolvió con un clon del mod, `mods/tabs-green/`, y cuatro líneas agregadas:
-
-```js
-const enabled = shared("workspace.panels") ?? ["files", "changes"];
-  // The Issues panel lives in our layout; toggling it needs it in this list, and gating on
-  // the layout keeps shared.json untouched.
-  if (find(root, "issues") && !enabled.includes("issues")) enabled.push("issues");
-```
-
-```js
-      .when(Boolean(find(root, "issues")), el => el.child(panelButton("issues", "Issues", "mods/tabs-green/issues.svg")))
-```
-
-El botón reusa el `panelButton()` que el mod ya tenía para Files y Changes, así que hereda el mismo estilo,
-el mismo resaltado cuando el panel está abierto, y el mismo comportamiento (abre, cambia de panel, cierra).
-
-**Dos decisiones que vale registrar:**
-
-- La condición es `find(root, "issues")`, o sea **que el layout tenga el bloque** — no una preferencia guardada.
-  Así no hace falta editar `shared.json` ni reiniciar Herdr para que el botón aparezca.
-- El `enabled.push("issues")` es necesario porque `syncPanel()` restaura el panel por space sólo si el id está
-  en esa lista; sin eso, el panel de Issues se cerraría solo en el siguiente render.
-
-El layout quedó con **un solo bloque `tabs`** (apuntando a `tabs-green`) y el stack `panel-body` con el tercer
-hijo `issues`. `mods/tabs-green/issues.svg` lo escribe `refresh-mod-clones.py` en cada refresco, porque el
-upstream no lo trae.
-
-**Para volver atrás:** cambiar el `content.mod` del bloque `tabs` de `tabs-green` a `tabs`, o `Ctrl+Shift+L`
-al layout `Herdr` (`main`), que queda intacto.
-
-**Detalles que conviene saber:**
-
-- Usa `t.chrome` (2) y `t.selected` (3): el panel sale con el chrome derivado `#030507` y las filas
-  seleccionadas con el gris `#1A1C1D`. Se corrige con la misma receta de los clones
-  (`chrome` → `surface`, `selected` → `raised`), pero eso lo forkea del upstream.
-- El rastreo de `#123` en pantalla cubre **sólo terminales locales**: leer uno remoto cada pocos segundos
-  hacía que escribir ahí se sintiera lento (limitación del autor, documentada).
-- La cache vive en `data/issues/` y ronda 1 MB por 400 issues.
-- Revisión de seguridad hecha: sólo ejecuta `gh` y `hc read`; las mutaciones sólo con un clic; el token va
-  por stdin y sólo a github.com; y el URL de las imágenes se pasa como argumento posicional dentro del
-  `sh -c`, no interpolado (no hay inyección desde el contenido de un issue).
+**Para volver atrás:** sacar el hijo `github` de `panel-body`, el `"github"` del bucle `for (const id of
+["github"])` y el `.when(…)` del botón en `mods/tabs-green/main.js`, y ajustar en consecuencia la prueba
+que cubre el panel lateral (`mods/tabs-green/layout.test.mjs`); después, correr
+`python3 tools/sync-refresh-bundle.py` para regenerar el bundle y `python3 -m unittest discover -s tests`.
+Los mods `github` y `git` no se tocan al volver atrás: se borran o se dejan, porque un mod sin bloque en
+el layout es inerte.
 
 ### Mantenimiento: `refresh-mod-clones.py`
 
@@ -267,18 +232,33 @@ tiene una contrapartida: **tampoco reciben las mejoras de Herdr**. Con el tiempo
 quedar con comportamiento viejo respecto del resto de la interfaz.
 
 Puedes ejecutar `refresh-mod-clones.py` como archivo único, sin clonar el repositorio. El script vuelve a generar cada clon a partir del mod de Herdr instalado. Para Agents y Tabs, usa las referencias versionadas de Herdr App v0.1.16 y las personalizaciones incluidas en el script. Si un bloque no coincide de forma inequívoca en tu instalación, se detiene sin sustituir el clon.
-
 Si mantienes este repositorio y cambias un mod personalizado o sus referencias, ejecuta `python3 tools/sync-refresh-bundle.py` antes de publicar el script para actualizar los recursos incluidos. `python3 tools/sync-refresh-bundle.py --check` comprueba que estén sincronizados sin escribir.
 
 ```
 python refresh-mod-clones.py --dry-run      # qué haría, sin escribir
 python refresh-mod-clones.py                # aplicar
 python refresh-mod-clones.py --home C:\Users\tu-usuario\.config\herdr-app
-python refresh-mod-clones.py --only spaces  # uno solo (repetible)
-python refresh-mod-clones.py --only agents --only tabs --only activity --dry-run
+python refresh-mod-clones.py --only spaces  # un mod solo (repetible)
+python refresh-mod-clones.py --only agents --only tabs --dry-run
+python refresh-mod-clones.py --only layout  # sólo el layout my-green (o themes, o settings)
+python refresh-mod-clones.py --force        # reemplaza los archivos propios que difieren
 ```
 
-La ejecución completa incluye **Activity** si `layouts/my-green.json` ya referencia `activity-green`. Con `--only`, selecciona `activity` explícitamente cuando haga falta: el script no lo instala como efecto de `--only tabs`. Activity requiere un `agents-green` con el lector de este checkout, instalado o seleccionado en la misma ejecución. Si el paquete instalado no coincide con esta versión, incluye su destino en `--only` para actualizarlo de forma explícita. El script no agrega la pestaña a un layout que no la tenga ni modifica las preferencias o el enlace a **Better Files**.
+Además de los clones, el script instala los cuatro archivos propios, incluidos en su bundle:
+`layouts/my-green.json`, `themes/verde-neon-cyber.json`, `themes/verde-neon-elegant.json` y
+`settings.json`. Cuando el archivo no existe, lo escribe y lo reporta como **creado**; cuando ya
+coincide byte a byte con el que trae el script, no escribe nada (**up to date**); cuando difiere,
+lo reporta y no lo reemplaza: esos son archivos que se editan a mano, y por defecto nunca se
+sobreescriben. `--force` es la única forma de reemplazar un archivo que difiere, y antes
+mueve el anterior a `mod-backups/` (igual que con los clones: la convención de backups y la poda
+de los 3 más recientes por archivo son las mismas). `--dry-run` reporta todas estas decisiones sin
+escribir nada, tampoco los backups. Con `--only layout`, `--only themes` o `--only settings` se
+instala sólo el grupo nombrado (un `--only` con nombres de mods no instala archivos propios).
+
+Lo que el script **no** instala, ni con `--force` ni con `--only`: el fondo Matrix
+(`backgrounds/matrix-rain.png`), los mods `mods/github` y `mods/git` del panel de GitHub, y los
+mods externos `better-files` y `better-changes`. Ellos siguen copiados o descargados a mano,
+como en el [README](../README.md).
 
 `--dry-run` valida las reglas, la sintaxis y los archivos que se perderían sin escribir en el home de Herdr. Al aplicar, un fallo de reemplazo restaura los clones de la misma ejecución; si la restauración también falla, el script informa dónde quedó la copia recuperable. Un clon que coincide en todos sus archivos no se vuelve a escribir. Los archivos que Herdr genera dentro de cada mod (`gpui-kit.d.ts`, `herdr.d.ts`, `jsconfig.json`) se conservan y no cuentan como diferencias. Tampoco cuentan los permisos POSIX: en una unidad de Windows montada desde WSL no se conservan, y comparar solo el contenido mantiene la segunda ejecución en `already matches`. `--no-backup` no guarda copias después de una actualización exitosa, pero conserva los originales mientras se pueda necesitar restaurarlos.
 
@@ -286,9 +266,9 @@ Con colores cuando la salida es un terminal (y texto plano si se redirige, o con
 Cada mod es un bloque: sus reglas una por línea, los tamaños, el tamaño del parche y el estado.
 
 ```
-herdr mod refresh v1.13
+herdr mod refresh v1.14
   home    /mnt/c/Users/Ghost/.config/herdr-app
-  script  19 rules · agents, spaces, tabs, workspace-chrome
+  script  24 rules · 4 bundled assets · agents, spaces, tabs, workspace-chrome
 
   agents -> agents-green
     rule .bg(t.selected)                    -> .bg(t.raised)              1
@@ -327,7 +307,11 @@ Qué garantiza:
   mueve a `mod-backups/` (con `--dry-run` sólo avisa, sin tocar nada).
 - **Sólo si parsea.** Verifica con `node --check` (o balance de llaves si no hay node) y recién ahí
   reemplaza la carpeta.
-- **No toca nada más.** Ni los mods de Herdr, ni `installed.json`, ni el layout, ni el tema.
+- **No toca nada más de Herdr.** Ni los mods de Herdr, ni `installed.json`. El layout, los temas y
+  `settings.json` son archivos propios: el script los instala si faltan y los reemplaza sólo con
+  `--force` (guardando el anterior en `mod-backups/`); si difieren, los reporta y no los reemplaza.
+  El fondo Matrix y los mods `github`, `git`, `better-files` y `better-changes` no entran en el
+  bundle: se siguen copiando o descargando a mano.
 - **Idempotente.** Correrlo dos veces da el mismo resultado, sin backups duplicados.
 - **CRLF preservado.** Lee y escribe texto crudo, sin renombrar saltos de línea.
 - Avisa si `layouts/my-green.json` no apunta los cuatro bloques del sidebar a los clones.
@@ -428,37 +412,15 @@ Dos cosas que el clon agrega al mod `agents`:
 
 Con la barra lateral expandida, `agents-green` consulta cada dos segundos los feeds de Gentle Shell de la máquina Linux del espacio activo. No hace falta pulsar **Probe**. Cada subagente activo aparece debajo de su sesión principal, siempre que el feed se pueda vincular sin ambigüedad a un terminal de Herdr por su PID o la cadena de procesos que lo inició. Si el turno de la sesión principal terminó pero quedan subagentes activos, la tarjeta sigue en **NOW** con **Waiting**. Cuando termina el último, vuelve a **IDLE**. **NEEDS YOU** tiene prioridad si Herdr marca la sesión como bloqueada o si Gentle Shell informa una pregunta o aprobación pendiente. La tarjeta muestra **Question pending** o **Approval pending**, sin el texto de la solicitud; responde desde la sesión de Gentle Shell.
 
-Cada tarjeta muestra el estado de la sesión, sin rama de Git ni contador total. Debajo aparecen hasta dos subagentes en cascada, una línea por subagente. **+N subagents** abre el resto de las filas disponibles y **Show fewer** vuelve a plegarlas. El total de subagentes activos se consulta en **Activity**.
+Cada tarjeta muestra el estado de la sesión, sin rama de Git ni contador total. Debajo aparecen hasta dos subagentes en cascada, una línea por subagente. **+N subagents** abre el resto de las filas disponibles y **Show fewer** vuelve a plegarlas.
 
 - **Perfiles habituales:** `~/.gentle-shell/agent` y `~/.pi/agent`, en la máquina remota. También funciona el perfil aislado de la prueba.
 - **Perfiles personalizados:** agrega sus rutas bajo el directorio personal a `~/.config/herdr-app/gentle-shell-roots.json` **en la máquina remota**. Por ejemplo: `["~/perfiles/gentle-trabajo"]`. Un perfil definido mediante `GENTLE_PI_AGENT_HOME` o `PI_CODING_AGENT_DIR` también se reconoce si el proceso remoto de Herdr hereda la variable.
-- **Qué se muestra:** nombre, estado y pasos reconocidos. Si un subagente ya está en `running` pero el feed sigue indicando `starting`, **Agents** y **Activity** muestran solo `running` hasta que se publique un paso concreto. No se envían preguntas, errores de herramientas ni el snapshot completo a la aplicación. Para otros mods, el lector comparte una proyección reducida: recuentos de tareas y jobs, tipo de atención y estados. El almacenamiento compartido de Herdr es persistente, así que no guarda títulos, comandos ni nombres personalizados de subagentes.
+- **Qué se muestra:** nombre, estado y pasos reconocidos. Si un subagente ya está en `running` pero el feed sigue indicando `starting`, la tarjeta de `Zones` muestra solo `running` hasta que se publique un paso concreto. No se envían preguntas, errores de herramientas ni el snapshot completo a la aplicación. Para otros consumidores, el lector comparte una proyección reducida: recuentos de tareas y jobs, tipo de atención y estados. El almacenamiento compartido de Herdr es persistente, así que no guarda títulos, comandos ni nombres personalizados de subagentes.
 
-Se requiere Python 3 en `/usr/bin/python3` y una sesión interactiva que publique el feed de escritorio de Gentle Shell. La detección no consulta otras máquinas en paralelo ni muestra filas para asociaciones ambiguas. Si hay más de 32 terminales candidatos o más de 64 entradas en la carpeta de snapshots de un perfil, el panel muestra **Subagent scan limit reached** en lugar de presentar resultados incompletos.
+Se requiere Python 3 en `/usr/bin/python3` y una sesión interactiva que publique el feed de escritorio de Gentle Shell. La detección no consulta otras máquinas en paralelo ni muestra filas para asociaciones ambiguas. Si hay más de 32 terminales candidatos o más de 64 entradas en la carpeta de snapshots de un perfil, el modo `Zones` muestra **Subagent scan limit reached** en su encabezado en lugar de presentar resultados incompletos.
 
-#### Inspeccionar la sesión enfocada en `Activity`
-
-Abre **Activity** junto a **Files / Changes / Issues** y enfoca un terminal remoto de Gentle Shell. La pestaña muestra sus subagentes activos, el avance de tareas y los recuentos de jobs en ejecución y recientes. No ejecuta comandos ni permite responder preguntas: reutiliza el lector de **Agents**, que también se activa cuando **Activity** está visible fuera de `Zones`. Si cambias el foco, no muestra el resultado del terminal anterior.
-
-#### Instalar y verificar `Activity` en Windows
-
-Desde `feat/gentle-activity-inspector`, copia estos archivos a `%USERPROFILE%\.config\herdr-app`, conservando sus rutas. Antes, guarda una copia de los archivos instalados que vas a reemplazar.
-
-| Ruta | Archivos |
-|---|---|
-| `layouts/` | `my-green.json` |
-| `mods/agents-green/` | `main.js`, `activity-probe.js` |
-| `mods/tabs-green/` | `main.js` |
-| `mods/activity-green/` | `main.js`, `model.js`, `mod.json`, `activity.svg` |
-
-Vuelve a cargar `my-green` y selecciona el espacio de la máquina Debian en **Add machine**:
-
-1. Abre **Activity** y cambia el foco entre dos sesiones de Gentle Shell: el panel debe seguir la sesión enfocada. Comprueba que **Files**, **Changes** e **Issues** siguen abriendo y cerrando normalmente.
-2. En `Zones`, deja que el turno principal termine mientras sigue activo un subagente. Comprueba que la tarjeta permanece en **NOW**, muestra **Waiting** y vuelve a **IDLE** cuando termina el subagente.
-3. Haz que una sesión muestre una pregunta controlada. La tarjeta debe pasar a **NEEDS YOU** sin mostrar el texto de la pregunta y salir de esa zona al responder, salvo que siga bloqueada por otro motivo.
-4. Fuera de `Zones`, abre y cierra **Activity**. Debe actualizarse mientras está abierto y volver a mostrar solo la sesión enfocada al reabrirlo.
-
-Si ya instalaste el layout con **Activity**, también puedes actualizar estos mods con `refresh-mod-clones.py --only agents --only tabs --only activity`. Ejecuta primero ese comando con `--dry-run` y el `--home` correspondiente; el script no instala ni reemplaza el layout.
+El sondeo vive en `mods/agents-green/activity-probe.js`: `refreshActivity` llena `activityScan.result`, que `render()` de `main.js` consume directo para construir `Zones` — previsualizaciones de subagentes, las zonas **Question pending** / **Approval pending**, el estado **Waiting** y el plegado automático de `expandedSubagents` —. El sondeador también publica el resultado bajo la clave compartida `neon.activity.v1`, pero lo hacía para el panel Activity, que ya no existe: hoy esa clave queda sin lector. Lo que quedó muerto es esa publicación, no el sondeo.
 
 #### El reloj mientras trabaja
 
@@ -540,6 +502,6 @@ Para fuentes decorativas (Inter, Orbitron, Playfair Display) poné los `.ttf`/`.
 ## Créditos
 
 - **Herdr** y sus mods base: [herdrdev/herdr-app](https://github.com/herdrdev/herdr-app).
-- **Panel de Issues**: [jankeesvw/herdr-issues](https://github.com/jankeesvw/herdr-issues), MIT, incluido sin cambios.
+- **Panel de Issues**: [jankeesvw/herdr-issues](https://github.com/jankeesvw/herdr-issues), MIT. Retirado: el panel que usaba este layout ya no se incluye.
 - **Panel Git y árbol de archivos**: [munza/herdr-mods](https://github.com/munza/herdr-mods), Apache-2.0, **no incluidos** en este repo: se instalan desde su repo.
 - **Sistema de diseño**: mío (`design-system/myDESIGN.md`).

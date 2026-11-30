@@ -14,3 +14,7 @@ __pycache__/
 
 # Design artboards stay local: they are working material, not shipped files.
 design/
+
+# Third-party mods downloaded from their own repo, never vendored here.
+mods/github/
+mods/git/
