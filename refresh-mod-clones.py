@@ -4,26 +4,33 @@
 Herdr replaces `mods/agents`, `mods/spaces` and `mods/workspace-chrome` on every
 start and on every app update. The `-green` clones are user files and survive, but
 they stop tracking upstream. This script re-copies each clone from the current
-shipped mod and re-applies the small, documented patch.
+shipped mod and re-applies the small, documented patch. It also installs the
+personalization's own assets (`layouts/my-green.json`, the two
+`themes/verde-neon-*.json` and `settings.json`) on a clean Herdr home, without
+overwriting hand-edited ones: only `--force` replaces a differing file, moving
+the previous copy into `<home>/mod-backups/` first.
 
     python refresh-mod-clones.py                 # use $HERDR_APP_HOME or ~/.config/herdr-app
     python refresh-mod-clones.py --home PATH     # explicit home
     python refresh-mod-clones.py --dry-run       # report only, write nothing
+    python refresh-mod-clones.py --only layout   # one mod, or one asset group (repeatable)
 
-Exit codes: 0 all clones refreshed, 1 something was refused, 2 bad usage.
+Exit codes: 0 all requested work done, 1 something was refused, 2 bad usage.
 
 Safety rules:
   * A mod is only written when every rule matched exactly the expected number of
     times. An upstream refactor makes the script refuse instead of producing a
     clone that silently does nothing.
+  * Bundled assets are never overwritten by default: a file in place and different
+    from the copy the script carries is reported and left alone; `--force` replaces
+    it. That is deliberate: these are files the user edits by hand.
   * The old clone is kept in `<home>/mod-backups/`, never inside `mods/`: a folder
     with `main.js` and `mod.json` there is a mod Herdr would list. The three most
-    recent backups per clone are kept and older ones are pruned.
+    recent backups per clone and per asset are kept and older ones are pruned.
   * Line endings are preserved (the shipped mods are CRLF); the file is read and
     written as raw text, never re-encoded.
-  * `installed.json` and the shipped mods are never touched; the layout and theme
-    files are never touched.
-"""
+  * `installed.json` and the shipped mods are never touched; a bundled asset is
+    only written when it is missing or replaced through `--force`."""
 
 from __future__ import annotations
 
@@ -144,10 +151,13 @@ SPACES_CARD = r"""  // A space as a card: its colour, where it stands in git, an
   }
 """.splitlines()
 
+# A pure colour remap replaces every occurrence and refuses only when it disappears.
+ANY = "any"
+
 RULES: dict[str, list[tuple[str, str, int]]] = {
     "agents": [
-        (".bg(t.selected)", ".bg(t.raised)", 1),
-        (".bg(t.chrome)", ".bg(t.surface)", 1),
+        (".bg(t.selected)", ".bg(t.raised)", ANY),
+        (".bg(t.chrome)", ".bg(t.surface)", ANY),
         (
             [
             "export default class Agents extends View {",
@@ -369,9 +379,9 @@ RULES: dict[str, list[tuple[str, str, int]]] = {
         ),
     ],
     "spaces": [
-        (".bg(t.chrome)", ".bg(t.surface)", 1),
-        ("border_color(t.chrome)", "border_color(t.surface)", 1),
-        (".bg(t.selected)", ".bg(t.raised)", 2),
+        (".bg(t.chrome)", ".bg(t.surface)", ANY),
+        ("border_color(t.chrome)", "border_color(t.surface)", ANY),
+        (".bg(t.selected)", ".bg(t.raised)", ANY),
         ('import { View, div, svg } from "gpui-kit";', 'import { View, div, svg, image } from "gpui-kit";', 1),
         # Cards instead of rows: design/spaces-panel/02-tarjetas-de-proyecto.html.
         ("import { spaces, machines, panes, run, openOverlay,",
@@ -387,25 +397,7 @@ RULES: dict[str, list[tuple[str, str, int]]] = {
          1),
     ],
     "workspace-chrome": [
-        (".bg(t.chrome)", ".bg(t.surface)", 2),
-    ],
-    # Adds the Issues button after Changes and before the window controls, and lets the
-    # panel survive the mod's own state sync, gated on the layout having the block.
-    "tabs": [
-        (
-            'const enabled = shared("workspace.panels") ?? ["files", "changes"];',
-            'const enabled = shared("workspace.panels") ?? ["files", "changes"];{{eol}}'
-            '  // The Issues panel lives in our layout; toggling it needs it in this list, and gating on{{eol}}'
-            '  // the layout keeps shared.json untouched.{{eol}}'
-            '  if (find(root, "issues") && !enabled.includes("issues")) enabled.push("issues");',
-            1,
-        ),
-        (
-            '.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))',
-            '.child(panelButton("changes", "Changes", "mods/changes/changes.svg"))){{eol}}'
-            '      .when(Boolean(find(root, "issues")), el => el.child(panelButton("issues", "Issues", "mods/tabs-green/issues.svg")))',
-            1,
-        ),
+        (".bg(t.chrome)", ".bg(t.surface)", ANY),
     ],
 }
 
@@ -413,7 +405,7 @@ RULES: dict[str, list[tuple[str, str, int]]] = {
 SIZE_MODS = {"agents", "spaces", "workspace-chrome"}
 
 # Files the clone needs that the shipped mod does not have. Written into the clone on
-# every refresh so a re-clone never leaves the Issues button without its glyph.
+# every refresh so a re-clone never leaves the rose without its glyph.
 EXTRA_FILES: dict[str, dict[str, str]] = {
     "agents": {
         "gentle-shell.svg": (
@@ -427,14 +419,6 @@ EXTRA_FILES: dict[str, dict[str, str]] = {
             '  <path d="M12 16.9c-1.7 0-2.9-1-3.4-2.4"/>\n'
             '  <path d="M12 18.9c1.7 0 2.9-1 3.4-2.4"/>\n'
             '</svg>\n'
-        )
-    },
-    "tabs": {
-        "issues.svg": (
-            '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" '
-            'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
-            'stroke-linejoin="round">\n  <circle cx="12" cy="12" r="10"/>\n'
-            '  <circle cx="12" cy="12" r="1" fill="currentColor"/>\n</svg>\n'
         )
     },
 }
@@ -457,9 +441,20 @@ SIZE_MAP: dict[str, str] = {
 SIZE_RE = re.compile(r"text_size\((\d+(?:\.\d+)?)\)")
 CLONE_SUFFIX = "-green"
 
+# The personalization's own files, bundled so a clean Herdr home can be set up from
+# this script alone. Grouped under the names `--only` accepts. A missing file is
+# written and reported as created; a file that differs from the bundled copy is
+# never overwritten without `--force`, because these are files the user edits by hand.
+ASSET_GROUPS: dict[str, tuple[str, ...]] = {
+    "layout": ("layouts/my-green.json",),
+    "themes": ("themes/verde-neon-cyber.json", "themes/verde-neon-elegant.json"),
+    "settings": ("settings.json",),
+}
+ASSETS: tuple[str, ...] = tuple(rel for rels in ASSET_GROUPS.values() for rel in rels)
+
 # Bump on every change: a stale copy silently regenerates older clones, which is how
 # the rose and the sort modes disappeared once. Compare it in the header before trusting a run.
-VERSION = "1.13"
+VERSION = "1.18"
 BACKUP_DIR_NAME = "mod-backups"
 # `agents-green.bak-20261115-191951`, the shape an earlier version wrote into mods/.
 BACKUP_RE = re.compile(r"\.bak-\d{8}-\d{6}$")
@@ -511,10 +506,6 @@ def short(text: str, width: int) -> str:
 def show_mod(r: dict) -> None:
     """One mod, as a small block: rules, sizes, patch size, and what happened."""
     print(f"  {bold(cyan(r['mod']))} {dim('->')} {r['clone']}")
-    if r["mod"] == "activity":
-        print(f"    {dim('package')} {len(ACTIVITY_FILES)} runtime files · {r['syntax']} {green('ok')}")
-        print(f"    {dim('state')} {r['state']}")
-        return
     for search, replace, count in r["rules"]:
         added = replace.count("\n")
         right = f"+{added} lines" if added else short(replace, 34)
@@ -536,7 +527,13 @@ def show_failure(name: str, message: str) -> None:
 
 
 class Refused(Exception):
-    """A rule did not match upstream; the clone must not be written."""
+    """A rule or file check failed; nothing matching is written."""
+
+
+def show_asset(r: dict) -> None:
+    """One bundled file, as a small block: where it lands and what happened to it."""
+    print(f"  {bold(cyan(r['asset']))}")
+    print(f"    {dim('state')} {r['state']}")
 
 
 def read_raw(path: Path) -> str:
@@ -550,6 +547,20 @@ def write_raw(path: Path, text: str) -> None:
         fh.write(text)
 
 
+def _match_lines(text: str, needle: str, limit: int = 6) -> str:
+    """Where a rule matched: a count mismatch has to be actionable on its own."""
+    if not needle:
+        return ""
+    lines, start = [], 0
+    while len(lines) < limit:
+        at = text.find(needle, start)
+        if at < 0:
+            break
+        lines.append(str(text.count("\n", 0, at) + 1))
+        start = at + len(needle)
+    return ", ".join(lines)
+
+
 def _text(value, eol: str) -> str:
     """A rule side is either a string (with optional {{eol}}) or a list of lines."""
     if isinstance(value, list):
@@ -561,14 +572,21 @@ def apply_rules(text: str, rules: list[tuple[str, str, int]], name: str, *, eol:
     report: list[str] = []
     if eol is None:
         eol = "\r\n" if "\r\n" in text else "\n"
+    original = text
     for search, replace, expected in rules:
         replace = _text(replace, eol)
         search = _text(search, eol)
         found = text.count(search)
-        if found != expected:
+        if expected == ANY:
+            if not found:
+                raise Refused(f"{search!r} no longer appears (upstream changed; update RULES before re-cloning)")
+        elif found != expected:
+            # Report against the installed file: earlier rules may have moved its lines.
+            where = _match_lines(original, search)
             raise Refused(
-                f"expected {expected} of {search!r}, found {found} "
-                f"(upstream changed; update RULES before re-cloning)"
+                f"expected {expected} of {search!r}, found {found}"
+                + (f" at line{'s' if ',' in where else ''} {where}" if where else "")
+                + " (upstream changed; update RULES before re-cloning)"
             )
         text = text.replace(search, replace)
         report.append((search, replace, found))
@@ -1162,78 +1180,86 @@ EMBEDDED_RESOURCES = {
         b"AVffjLRLlGWETRusZkXbWtUbS6Aozi0/jWLf/n8UAlQ8Tuh0az7ZCNi0nHnmPhvm8P8DuKXvww=="
     ),
     'mods/tabs-green/main.js': (
-        b"eNqdWUtzI7cRvutXYKe27BkvOXrYu7Yly6q1Uyk7lWRdtU4OUWQuOAOS8M6DNQBFyjLvOeeQe/5afkm+bmBmMCS1kl0ur0ig0d3o59egLpd1Y8W9"
-        b"+LtW65HI9e1ImNv5SOhSzpXYillTlyKaL1d6/F7b6OJItycWk1mhNiPxNmvqovhOVnmxc2AqjQpPmKXMlBmJpazoT7OqRqJequrNrWoKeTcSdqFK"
-        b"NRJrXeU1tDEL2ah8JLBXryy+K2t1NTedlIVq8gYSjmarKrO6rsQMR+OqzsFF54m4PxJCzwSvXKU6F5eXl7zRKLtqKkHrF6CZ1Y2Is7oyVmQLXeSi"
-        b"ngl3hr82qhJXV+L6xnEUwpHO6lUFlk4oE7LUCyYhsUzQCeNvtLnF/60Cq6K4ONoeHakNGylXM7kqoEUhjRE/yqkRamNVlRv2kLtQpW3camIX2qTL"
-        b"RhmjSBXHr9sw7Bush05KK7WOvZa2uYNjHBN4pTCg/dPbN3/Ft8aouKgzWby1dYNgSOfKfm9VGUeOMkrIJtH9Nkou4JFM2myxx+t+e8HXdfZ4Fm7+"
-        b"+quwd0sFS4erz+CgqJ7+rDIbEcnrppF3qTb8Nw4ok2RfVHDxtV4qWhQyy87FCYLHqqXhT9LyH1iYPoitcwn+OT4WbyolrJyKpWrEeqFUgTDAvVLx"
-        b"Wth6lS2WErHRCFPWtV2MnXkRkqKsV0YhQMlRpazuHDdTSlhf3arKGmY5VwZuV+dCIrjJ305PcKwh2HGFH1mmiOUUYe84nb0Uy01C5NhRhsmhJy4j"
-        b"irqag7Xj9F7hlmJek06yu8mrE5ymiztmZY3gJQ7QDP4/PTkRpRGmFkpCLBRbmxSUfP9YtZFGDlRprgorJ7izMu3Gga30LqH03l0UX8PeiBnoRTF7"
-        b"G4lz96VCkEc+JNvccN+2Qb6Rl3vvjmCmNVb+IC1Cuu5CGhf8YYHKAyPNkDlCNo2+hY2r4k5IeKe+xVYs4abszdveq7rKilWu8oScs5RwZ8sN3oEp"
-        b"KVuNlQ08KQUyqPVlGhiHmU2WJJ0rTcQHVM6RTNqOhUmlhRnOXp7QmrcPLPMJ7WSZ+EqcJOINx3+KEqDnVYxSuR/GYuuvywwviXv3HWxeXPa8LwIT"
-        b"VorLBExIfOALhMa5ODvpa9ZfpF2kqDsxM0qgEJ8JLkCJg2WETTJwlZM8vhTMwqnueHzCPFoqFv3iRfuV2QUXCOLmSRHTpu6PC2SQzhW3l0JoA+VK"
-        b"VU4VeghnAbefc59DlCAc6YgoGJD3Pjao/rXOlGMYZ0VNVRVW0WQ5JItYUP5XKkEyofRT8yJGiBCipY+gbFRWN6gD2lJsmLsq+4E0ilmG637FSEzr"
-        b"HB1PVXJaqDzMsWdMRwZ/xqRDI3s3cuTzdrrQeU79iWs/zEOMr2B3S1F/dRW0BOLOzKkTUqF1yUQrfS771qYb9kpPwQGNBqbQ7VpfisG+aHlf+MqM"
-        b"akgmCbuSv2Ls+H/0kXjWa6QrMajvvU5dAUAn4vgN6K7b8zftZQEgZEXKe+OmPrUR0nwefavldD5QzSnHh8k6MHKogti91T3LGcEoVhfnQR0SLyg5"
-        b"fGfZZQ2WHOKRQzWpUQX1OspxVIvsPeKbLzYmP2KZccW5uxJyfngWAcwndd4ei5hoGwiGjdTgFAJGHToVnAkjrq/C7d9tWxn/Rjcn1IYDbFE0VeqA"
-        b"MbXIulSW04wVWNdVwgBP1IBXuKlVSNHqY4tq6pKuL6ShnYdNJtxJQ0dRKAUO+Grgq5Q9lOzc6sEY3e4oshtml21shPweIO3L2gBKmR0oNXKgy9gG"
-        b"yujZDtDpqhxwaK6aeIhCXZqi1LUN0OdKmJQmTlJGqUtx+bVY+uowpEcsVS39VWoJejLmDYl8Vbl01Mzye6i0iQlpgDNV5kO8OcZd56GD147mhiB5"
-        b"UJpaqr40tSsohl703h7L76NkeO6yE31xaJ/PgsjxDiuUl/b1JbXjAEr7PxNbTzQ5cHDZAVaxNWwt4gkqfgb9YJxsk9LqZNnUSzmXNK8MXTZdWVuT"
-        b"D2LNU8+U+oTkwYYZYDqDH3WO7QT99RcVn72CXzGFTSo0pdh9JhKoZiYZYCdFS/rzylgEVb/Q0CSi8hinLfroJKuLuoltmusySRcASE1sSKBJp3Ms"
-        b"88oOKSYmNWc+SeLtltbVhHHwBNMblRs1o7pGd05oLyt09j7293GDVcyXHBgBiJnapfH9zQxNRDcjA2WYtNgmw7ZFJ8ifnscg5jlEET0Z9RqUiyUA"
-        b"RT1vZIlmOVdUmBHuj57syqQX6Fh4Za9alkMiubJ1CX9ngnhUsmxjvFkp0iQ+/slO/5m/eH4MGxsbO5qEoj5u6Un+TFIlxYHjn/apkx3NaJFM0cm+"
-        b"8ipabQv60+gyZhmdGfgIFqIfVVPqShaEthz7ITT3s78Lxncwz/j5PRln+w7hE599maTLTXx6kqRzuYw/7+Pt873QDIOX44vD+vQs/SLpmg8azWsq"
-        b"faQdNRb0jpUReU0zDOcmI/QK00tTaGA0cleG78uVWXDH8clMEw/1v45xigmnirX4qq0AwGMFuRyoCvFKqkyyhcR4Fcf8rUvl+6fUBEp4THJUzqkl"
-        b"J/2N0ikAIu5/mvhPPq2yDrYJ63fgAYtcadBNE8rGAUkjtWEU05MESTog7fOVycsVyl+g0ENJH5Aczu44NMrhCrf7RqEv/LjEBQHKrgitIb7P3NDI"
-        b"+N75u4MpnLSMbA5ptFr2+gyqQgBo6cHocqDKxcOPJ30j4HMMMghdI/e6BR1oS0Nlp6trcUR3k1Ih19Rlzj06pr4a9M0NabtpX6a4wBB63IFjPYQj"
-        b"YQFiDE3Tg7WHndbo+YKtNHmC24KnufgeczOhxVJVK5x/jwsQdqyXq2VED3a5XdAYiQGVmGBAvac0dLMaCDAGz5U9DzQedeNYC/+39N+OhzlBv6nr"
-        b"Qskq7uqUzhhMdrnqWonfRn1DOF3RK2a3xAdcxzz9bKeRuUxAUvCL5wNHwjxw0lwvLuVmso5PP0epQzGvMiDQuG1tWfpLXVPpvhLvnt9TNG/FP97R"
-        b"yMHleueSWerrGr8brOsGJp5He5ekW0VwhTkmErbd2KX+sVnqqlJNCpKo1fzsQIVtL+5lgBQH4y8xzT+i1BQQ9r1/zBju5GC/r6szESvyqu8Bn3IZ"
-        b"s9cth5tDYvfKcciReg6P5kHX2YcxTwIjT8qDLvFY6KGStOcc6rTHTL7jjq5Nb0NU09Q1oXg3n8UIbXrHmMqmfVum/ZGI/GoEAhr/3TN58Oz1hiYr"
-        b"eYuQQ2MoDD9RSJFj4pirfFzJpsGg1LKmDjlV7omSmib6HDdLx9VjUZMGWhZUPMwPMvcT0xpwp5AWnaV0YVDKrDYRFcm1Qxl8Bdqh+OONZ+t0hkKK"
-        b"jqlURQt0NQIjcjbT2cSJ8OFw5R6SkGPAEqhZRLpDeX1yg3L56rNEHHe/DiBCKPHEGBOFu+tV/0ZCr13dKjkFd9gQ8DvpovAcw3voHPecNPSEG5oT"
-        b"94pzaM9N7wPo6l8jQH2dpmnsftyIoy6P0/BZ/Tqa6ULRYBg5BGKim+Sm8/SfOVLGiGx623Iv4HlN78YC9Yxm6+/op5GPjejYozCrmUJbxTTovBr8"
-        b"6KH5F4/rSBuzclI5A7W9i26GE3hwU+pV5NK9ZxZsJN3jC6GwuMPN2+CJ/kkPY3ue+ObQkMTVen8cYDrnP1J08F6GhcFLmftl6EM41zn2+X2Hc18x"
-        b"zv3CwdyXw1K7g3P7iauvdSHe5aJYVwzVuun1AVznyX4vovtQZRwAB18i9wAVhQGZ+ze+KTGI+V1vX77O/saXr0FZ3mnnB6ZPX5B3Hc9DAJUs6va6"
-        b"Qrc/6aabZREPaqILhE/3nM/W7zC8A/zTPfDfIv79cXof3h5Erj1y4unFDSX+Rxx+nKEz7Y86HamzRBjo1Ov8T1uRD+rT8PaL1h471/SXpyibFfV6"
-        b"svE6oNYS9mjgYL8SB9PTMOY+OHPtPcz8njFsgC/bX3dj955V4gZ0Ntk1j+uGzjKVosiLXnTeOISTQTT+MFZ+iZa2UBQ+5+Ll6RnNh51QRkF7ZdW3"
-        b"hAPIt6+Lcd83/th+YETCy/yvQySPCmvbziPiWjLI+bb/yCL9Vvv3oNwW24cN1Deh5BHJfa/6vvvEcmnEGs8JYBw7midL7preY7I7Qhx6HXxm+e2m"
-        b"16H9elALYCiPtPYEtjGHvNMlEoFiZwdwOawGyOXGnf76x9gZ4+AAfb6iKSf637/+3UUuV1THJO3EHBh2OlXk5omqvOtVeX6/TtuDNAwR6dj/XsA/"
-        b"57GuchNtSdt3O9r+57+HtW01+YC2bkZwB36z8fbBOyv0KMT/NDmkrpscWvS/Pdoe/R8RHiXC"
+        b"eNqdWV9zG7cRf9engG88yV1Mnf4kdhIpisZpp006bZ0Zp32oqtDgHUgiPh44B1CkovC9z33oe79aP0l/u8Dd4UjaVjKZWCSw2F3s39+CerE0jRMP"
+        b"4u9arUei1HcjYe9mI6EXcqbEVkwbsxDJbLnSx2+1Sy6PdHtiPp5WajMSr4vGVNW3si6rnQMTaVV8wi5loexILGVNf5pVPRJmqepXd6qp5P1IuLla"
+        b"qJFY67o00MbOZaPKkcCeWTl8V87pemY7KXPVlA0kHE1XdeG0qcUUR9PalOCiy0w8HAmhp4JXrnNdiqurK95olFs1taD1S9BMTSPSwtTWiWKuq1KY"
+        b"qfBn+GujanF9LW5uPUchPOnUrGqw9EKZkKVeMgmJZYJOGH+jzS3+bxVYVdXl0fboSG3YSKWaylUFLSpprfhBTqxQG6fq0rKH/IVq7dJWEzfXNl82"
+        b"ylpFqnh+3YZl32A9dlJeq3UatHTNPRzjmcArlQXtn16/+iu+NVallSlk9dqZBsGQz5T7zqlFmnjKJCObJA/bJLuERwrpivker4ftJV/X2+NJvPnL"
+        b"L8LdLxUsHa8+gYMSM/lJFS4hkpdNI+9zbflvGlFm2b6o6OJrvVS0KGRRXIhTBI9TS8ufpOM/sDB9EFvvEvxzciJe1Uo4ORFL1Yj1XKkKYYB75eKl"
+        b"cGZVzJcSsdEIuzDGzY+9eRGSYmFWViFAyVELWd97bnYhYX11p2pnmeVMWbhdXQiJ4CZ/ez3B0UCw5wo/skyRygnC3nM6fy6Wm4zIsaMsk0NPXEZU"
+        b"pp6Btef0VuGWYmZIJ9nd5MUpTtPFPbOFQfASB2gG/5+dnoqFFdYIJSEWiq1tDkq+f6raSCMHqrxUlZNj3FnZduPAVn6fUXrvLoqvYW/EDPSimL1L"
+        b"xIX/UiPIkxCSbW74b9so38jLvXdHMNMaK7+XDiFtupDGBb+fo/LASFNkjpBNo+9g47q6FxLeMXfYSiXcVLx63XtV10W1KlWZkXOWEu5sucE7MCVl"
+        b"q3WygSelQAa1vswj4zCz8ZKkc6VJ+IAqOZJJ22Nhc+lghvPnp7QW7APLfEI7RSG+EqeZeMXxn6ME6FmdolTuh7HYhusywyvi3n0Hm2dXPe/LyIS1"
+        b"4jIBExIf+AKhcSHOT/ua9Rfp5jnqTsqMMijEZ6ILUOJgGWGTDVzlJR9fCWbhVfc8PmEeLRWLfvas/crsogtEcfOoiGlT94c5MkiXittLJbSFcgu1"
+        b"mCj0EM4Cbj8XIYcoQTjSEVEwIO99bFH9jS6UZ5gWlaGqCqtoshySRcwp/2uVIZlQ+ql5ESNECNHSR1A2qjAN6oB2FBv2vi6+J41SluG7XzUSE1Oi"
+        b"46laTipVxjn2hOnI4E+YdGjk4EaOfN7O57osqT9x7Yd5iPE17O4o6q+vo5ZA3Jk5dUIqtD6ZaKXP5dDadMNe6Sk4oNHAFLpd60sx2Bct78tQmVEN"
+        b"ySRxVwpXTD3/jz4ST3qNdC0G9b3XqSsA6EQcvxHdTXv+tr0sAISsSflg3DykNkKaz6NvtZwuBqp55fgwWQdGjlUQu7d6YDkjGMXp6iKqQ+IZJUfo"
+        b"LLuswZJDPPGoJreqol5HOY5qUbxFfPPFjsmPWGZcceGvhJwfnkUA80ldtscSJtpGgmEjNTiFgFGHTkVn4ojrq3D7d9tWxr/RzQm14QBbFE2VOmBK"
+        b"LdIslOM0YwXWps4Y4AkDeIWbOoUUrT92qKY+6fpCGtt52GTinTx2FIVS5ICvBr7K2UPZzq3eGaPbHUV2w+yqjY2Y3ztI+7I2gFJ2B0qNPOiyroEy"
+        b"eroDdLoqBxxaqiYdolCfpih1bQMMuRInpU2znFHqUlx9LZahOgzpEUt1S3+dO4KejHljolBVrjw1s/wOKm1SQhrgTJX5EG+Ocd956OCNp7klSB6V"
+        b"ppaqL03tCophEL23x/L7KBmeu+pEXx7a57Mg8rzjChWkfX1F7TiC0uHP2JmxJgcOLjvAKs7A1iIdo+IX0A/GKTY5rY6XjVnKmaR5Zeiyyco5Qz5I"
+        b"NU89E+oTkgcbZoDpDH7UJbYz9NefVXr+An7FFDau0ZRS/5lIoJodF4CdFC35TyvrEFT9QkOTiCpTnHboo+PCVKZJXV7qRZbPAZCa1JJAm09mWOaV"
+        b"HVJMTGrGfLIs2C039Zhx8BjTG5UbNaW6RnfOaK+odPE2Dffxg1XKlxwYAYiZ2qUN/c0OTUQ3IwMVmLTYJsO2RSfIn4HHIOY5RBE9BfUalIslAIWZ"
+        b"NXKBZjlTVJgR7h882ZXJINCzCMpetyyHRHLlzAL+LgTxqOWijfFmpUiT9ORHN/ln+ezpCWxsXeppMor6tKUn+VNJlRQHTn7cp852NKNFMkUn+zqo"
+        b"6LSr6E+jFynL6MzAR7CQ/KCaha5lRWjLsx9C8zD7+2B8A/McP30g42zfIHzS8y+zfLlJz06zfCaX6ed9vH2+F5px8HJ8cVifnedfZF3zQaN5SaWP"
+        b"tKPGgt6xsqI0NMNwbjJCrzG9NJUGRiN3Ffi+XNk5d5yQzDTxUP/rGOeYcOpUi6/aCgA8VpHLgaoQr6TKuJhLjFdpyt+6VH54TE2ghMckR+WcWnLW"
+        b"3yifACDi/mdZ+BTSquhgm3BhBx5wyJUG3TSjbByQNFJbRjE9SZSkA9I+X5l8sUL5ixR6V9JHJIezO42NcrjC7b5R6MswLnFBgLIrQmuI73M/NDK+"
+        b"9/7uYAonLSObQxqtlr0+g6oQAVp6MLoaqHL57seTvhHwOQYZhK6Re92CjrSlobLT1bc4orvNqZBr6jIXAR1TX4365oa03bQvU1xgCD3uwLEewpGw"
+        b"CDHGpunB2rud1ujZnK00foTboqe59AFzM6HFhapXOP8WFyDsaJarZUIPdqWb0xiJAZWYYEB9oDT0sxoIMAbPlLuINB5141gL/7f0346HOUG/MaZS"
+        b"sk67OqULBpNdrvpWErZR3xBO1/SK2S3xAd8xzz7baWQ+E5AU/OL5jiNxHnhpvhcv5Ga8Ts8+R6lDMa8LINC0bW1F/rMxVLqvxZunDxTNW/GPNzRy"
+        b"cLneuWSRh7rG7wZr08DEs2TvknSrBK6wJ0TCtjv2qX9il7quVZODJGk1Pz9QYduLBxkgxcH0S0zzH1BqAgj7NjxmDHdKsN/X1ZuIFXnR94BPuYy5"
+        b"m5bD7SGxe+U45kg9h0fzqOvsw5hHgZFH5UGXeCz0UEnacw512hMm33FH16a3MappjCEU7+ezFKFN7xgT2bRvy7Q/EklYTUBA479/Jo+evV7RZCXv"
+        b"EHJoDJXlJwopSkwcM1Ue17JpMCi1rKlDTpR/oqSmiT7HzdJzDVjU5pGWFRUP+70sw8S0BtyppENnWfgwWMjC2ISK5NqjDL4C7VD88caTdT5FIUXH"
+        b"VKqmBboagRE5nepi7EWEcLj2D0nIMWAJ1Cwi3aG8Ob1FuXzxWSZOul8HECGUeOIYE4W/63X/RkKvXd0qOQV32BDwO+2i8ALDe+wc/5w09IQfmjP/"
+        b"inNoz0/vA+gaXiNAfZPneep/3EiTLo/z+Fn9JpnqStFgmHgEYpPb7Lbz9J85Uo4R2fS25V/AS0PvxgL1jGbrb+mnkY+t6NijMKupQlvFNOi9Gv3o"
+        b"ofkXj5tkpt18NUluh1N3dDvqT+TGvacVbGTdgwshr7TDytvoWf5Rj2F71v/m0GDEFXp/BGA67zNSdPBGhoXB65j/Neh92NY78+lDh21fMLb9wkPb"
+        b"58PyuoNt+ymrr28xxuVCaGqGZ93E+g4sF8h+K4p7XzUcgIVQFvdAFIUBmftXviMxcPlN712htv7K165BKd5p4QcmzlCEdx3PwJ/KFHV4XaPDn3YT"
+        b"zbJKB3XQB8Kne85n63e43YP8yR7gb1H+/gi9D2kPotUeLfHE4geR8MMNP8jQmfaHnI7UWyIOdOpv4eesJAT1WXz7eWuPnWuGy1OUTSuzHm+CDqiv"
+        b"hDcaODispNHENIy5985Ze48xv2X0GmDK9hfd1L9hLXADOpvtmsd3QG+ZWlHkJc86bxzCxiA6fj8+fo42NlcUPhfi+dk5zYSdUEY+e2U1tIEDaLev"
+        b"i2nfK/7QfmAUwsv8r0chHxTWtpoPiGvJIOd3/UcWGbbavwfltng+bpqh8WQfkBzIcOCP2n3rP7Fcv3FCKd9+OSgbmCUgmz1Brb8R83qBICS/7QAc"
+        b"j40Acfx44UXTRHeCnWMcHKC9FzRVJP/717+7qOFq5pnknZgDw0Wnitw8UpU3vSpPH9Z5e5CGDyI9Du/z/PMZ6yo3yZa0fbOj7X/+e1jbVpP3aOsx"
+        b"uT/wq423D5ZZoQ9C6k+zQ+p6pN6i7e3R9uj/KTX1cg=="
     ),
-    'mods/activity-green/main.js': (
-        b"eNqFVcGO2zYQvfsrZoUiIAFHiYMUKBC4Rlq0QdJjFgFy0lLSyGJCiQZJ2esu/F2558syJEWt5GbRiykOZ968mXmkZXfQxsEDfJJ4WkMtj3CBxugO"
-        b"sv1hkM+/Spe9WcnkdSwahfdraMO6dC2Fxblvo6vBYr0G2woT1oOo0K7BoelkL5T/bLHDCaZFU5s5xNs/b99/en/7ufjnr8/rBPi2cvIo3XkKy190"
-        b"ukaVf7EUu8L7EFxjIwbloFLCWphi8N5hX9tQLjysAAxt0TAeNgCV7q0DB9tIjfE3M3Mnqlb2SIexFMbzRvY1CzvY/h7NufDJkO/y0X8OYbDSpiaE"
-        b"q2JYbBKbV8zXKeNUO+Oz9jG+YOekU54bc1Qk93RomkTRbwsr/0W2eUWEdU877GSpVZ1OK620YY4ODe6NHvqa55SYHALWPEuNTkj1v2kWsN3g8GlE"
-        b"i9QD3XtIJUpUazgKNWCAjnoj9L04sF8nCF9pdObJFnmxGLrAL3V9JvAJ6nDPNq9pOQeiHpi2MUA2wG7iiJIgIMQvk2R/+2mAoGl22iG8w963/mOL"
-        b"SlE51vpynKZPBOnIcRxyniVmF0BlcUoRiVL4AY318ootYdnHoRR7QrfZGu5+eYjURoFdIi7ejZhAIjHAItYD9KIj3VgnXFjwQEl1Mwowlw47+1gj"
-        b"pORjoe2877/x6F5UxMTflSkIIDUmSMDHFBv6IH0WJ/aSZGCGviIGLI3Js+I/A4idDXSX56cWe/aH1gpFz0Idz57Fem6221ift9zEWNiSMaOsvez3"
-        b"2eQarORgnDdzukVGn7zAaLlmgAfO+dTTy39VMLbqkeVon6Z2q2u9GJgjg93ltabHY7eDlxd4AdeHTjuhxlPveMefTvBBl0tFfCHDLh/LHkHS7vs3"
-        b"uPZDP8nkFjZ3kzLDr0E3mP7xzsiaZUnFz/cGsc947i970QxKjRNv/cTD60EP1Ya+9RFNo/SpaGVd0xRTQXm5p1ehFNXX9NiURA5N0M74md6OuH36"
-        b"nVotOjTptmWvX01XfaneKNOeWvyYrWSbJzPP35wsvdekoavUP++VrYxWKru6G6FTU3fORfQqhWfn/8sIQJ3E2WYpu1dfnNBldVn9AJLLe2Q="
+    'layouts/my-green.json': (
+        b"eNrNWNuSojAQfecrLPZVXWQsy9lf2bKsQAKkDAmVRB13yn/f3EQuQXTGmd03SXfOSZ/QF3kPJpMQw/DXJOSMyXCqn1PCKILbjLNSGd7VklqkoETa"
+        b"rQSYGje1dkBcYEb1cjRfzBerUK2fDYY8VciiHh1ogQnkSDv/Nrstbk0vMEQJ4A66gZAysi/pdb0H1ARrACYcUFhva0EmhKW7tillVCIq63hrQ8kM"
+        b"2pHxnahAimZpoXRBs5wjdYaG77mFJ/Af1Aer3tTacjW464gpZMct5CBXjpLvUeBx9ATr1JsRLKTwB93RcVjLLkWTRivQxh8R9qa4TYEtdF/WnkjD"
+        b"8loJEc4LTbUYBSmxDvw1Cm64DQgBchXP1whhof8DIRpPmwdfw0zVEsS/OvmmneTirBIeLUJ3mk5CdWO8O39Xr4EP4fJrU1eqHobdH6/WQYfS3cBy"
+        b"eV0AplSso3olAeku52xPjSRWiGtV5EixgYRowgwQYeN0BJ1Sq+V8Xp2VIBFPu2kN9pnSGj+/tGq1ZgmDJ3+Qlwb34ZraaKhPKiRKRFNIUokPqLdX"
+        b"awWov2goW4EANMnis44wt+/SsHh9zlM/NkcHBIg5OzmCkwgH/IpLaXuJBjwqJrB0o4lkle8Y3kN0suxHtIzWEYii0O/M+E2tjhjKQlfg6ZCWhHFz"
+        b"yxbo7lNmLN2Lcd54jBekqb7Lu3k5gNgQe5HDHFTKtvba9EzpK8HdMtx/vq8j67eNDOeRZ/q5na0+qi5dvyz0eIUEnvwdpx6ibxwhwwQNpchoBXkg"
+        b"n68ZnSCpGunMEg94nx/J+JEI0wLQ/N/EeKH+hihzLIt98q1BOsrHgvOsbrwvtms89Ss6mu+bB8Za0+df6hFqbKiN11HfYmar16hvKTCEJiFvToqt"
+        b"46pKACGmebfwXYrhvZOzBHIvvmBidsAfmabi9Z2D7sDwGTifdlN13xNwqf7omOhqo/hZAsnx24yrkWheKU3dd4YMS1vDD7ZJuk8MiKs7BmTLVKBY"
+        b"npRLNF/Fbdv1dmyNXbgRexHXp4P4gJttvNu2fW3anQBLYj5aKBvV/c2ucpBlON0SPaSIK7PrmQv9938TnIO/XPOQ5Q=="
     ),
-    'mods/activity-green/model.js': (
-        b"eNp1UV1r4zAQfM+v2MBRS1DUr9Ae13NNOO4hHPSlpaWE0Lr2OhE4qyDJaUPb/96Vbbm5hz4YrXZ2dmZkfN0Y66Ew5DxM/9zO7ma3D4///j5ACgmh"
-        b"IZUXXm+136ntSXI5GmFHqBriviGoTNE4LKf9lNg0z7Uu8oAdQvjagUPwaNea8tpJeBtBL5iXpUXnWKudypRbmReCLIv3yLpkiq5AjFnx/R32RDK1"
-        b"zouVJoRxmkIH+90GTTVsD0DivNW0TAI87gHlfG69u9d+JZ5+vBn6OHqSEiz6xhJQU7eyndNohK0OSVSlqRQe0ivwaojCYrE+OGCARTy27aTWW0zk"
-        b"11KLhbElr9zLoxwz+eTw837PYkg/uAgpenYop9bmO6Vde4oOUBtduu/iBIx150opwhe4QS/mcbmqjMWlNQ2VWVjy9e/CbcGpa24IrkPy62b9jJa1"
-        b"Z+Rx2fVlSB7wKziO5e8UTk8mF5OfZ+eTCynbTL21YEbVSEu/2mMMrfB0e5FiO07hFu1OiNaolsFS6+x/0lwvJGTxwX/1r/Ex+gSnegD+"
+    'themes/verde-neon-cyber.json': (
+        b"eNp9ksFygyAQhu95CsdeewAlG9MbSeQlOp2OQZIwGnBQm0Mm716FhGDGFi/s/7Hs7i/XRRTF+4JXR6N7VcYfUfyGCMoQjd9HdNBGBIjZ5VArasE7"
+        b"qZUlOCe7dOkI702rjZXTNWOYOLlQrRzEz2EfjWUoJhhZFNmr0w1sfBgkOpoDeh5GiGb3PhxFKF8GlKGQJuPnw6BTl7ui67UPM2AsaGOYNgHwIcAW"
+        b"JnUB8m1A2ZRas4boy9mia23awYGrO/C37f8aP1rfm0PBhUub2NjoRv8I5z0GtEv8KKaQrXCXYZIQnD/A6ZkwcWavTTkLpGr6bqb2ue/uBYDRNPOj"
+        b"lPJsVUJXFNKHWnAuVPf6SDz4fjEAEZw83TFSHZ08+dUXbap5sq81r8TDy/AtlVqJmS5kWYuZWXpVKX1RIRnAbXFb/AJ26rWh"
     ),
-    'mods/activity-green/mod.json': (
-        b"eNqrVlAqyElMTlWyUlDKy89LVVKo5QIAQFgF2g=="
+    'themes/verde-neon-elegant.json': (
+        b"eNp9kk1vgyAcxu/9FMZeewCsFXcDkS+xLItT1hEtNKjroel3H4IY17jdHp8f/3fvuyiKP6q6PRs9qiZ+ieI9IBBBEB8m9KmNWKGScFQWHvWiE/Ug"
+        b"tXIEZcdjQj2pR9Nr4+ys4Jwib1eql9Z8tdp+7SGEJczjw5Q2xQQTJ0OAlSwv0OxiTjHzb4ucAFY4iTgD2MtVY9GqGyt5SgEFThLMbYR/T1lOuJM0"
+        b"ZUnpyzBGeYmdPJEypUefIeOU49imfvPj6U6b3k5y99X+Xt+/C5xWOJrPqhaOhHV4ctVX/S38DiFGBCWBmEr2otkAX0vA6hZTe9o0m0Cq6zhs1L6M"
+        b"w1wAFyTJF7+RF+emPEOnxa3qWqjh+dgLeH9aADghAMkyjFRnZ4dbe/umTRtIOPI8TKfrdu7ud0yjldjoQjadt3NG7U8W7FG1St/Umljw2D12P5TQ"
+        b"sAw="
     ),
-    'mods/activity-green/activity.svg': (
-        b"eNpVzsEKgzAQBNB7v2LZuybGQKEYD+25HyGamrTprsRo/Pzag4XCHIbHHKaZ1xG2d6DZoEtpugiRcy5zXXIchZJSin2BsHqbr7wZlCBB6T0IDx+C"
-        b"QWKyCHOK/LIG+yVGS+nGgeOhRfZDcgbVD4In23eTwcgLDX/8ZE+Ht83UJQeDwXsNlXI61MUZNFQa9uI0irb53mtPH4+QP5E="
+    'settings.json': (
+        b"eNpNjbEOwjAMBfd+RZSZIlgZ2UBiQsyV27glorGRkyBB1X/HDQIxvruTPVXG2BdzsDuzXW9Wy4ycyUUFky7dSNCO6BQkyahsLlnPlJrRD5Cy4JL3"
+        b"MEYsKnjyIYem00Qgpr/jcL8jCFCHCq0DudnC0xVDQQ8UhzUhU909WxT7e7bYI6a9gKdoTkz8cdk3X33GgdFcDraaqzdGM0BQ"
     ),
 }
 # END GENERATED REFRESH BUNDLE
 
 CANONICAL_MODS = {"agents", "tabs"}
+# tabs has no RULES entries: the canonical overlay re-clones it from the shipped base as a
+# whole, so patch_base treats the missing list as no rules and --only still accepts it.
 # Herdr writes these into each installed mod for its own API; never clone or drop them.
 HERDR_GENERATED = {Path("gpui-kit.d.ts"), Path("herdr.d.ts"), Path("jsconfig.json")}
+# The checkout ships its own tests beside each clone. The clone never produces them, so a
+# rewrite carries them over instead of refusing or silently dropping them.
+PRESERVED_SUFFIXES = (".test.mjs",)
 
 
 def without_generated(entries: dict[Path, int | None]) -> dict[Path, int | None]:
@@ -1250,7 +1276,7 @@ def embedded_resource(name: str) -> bytes:
 def patch_base(original: str, name: str) -> tuple[str, list[str], dict[str, int], set[str]]:
     crlf = original.count("\r\n")
     preferred = "\r\n" if crlf > original.count("\n") - crlf else "\n"
-    text, report = apply_rules(original, RULES[name], name, eol=preferred if name in CANONICAL_MODS else None)
+    text, report = apply_rules(original, RULES.get(name, []), name, eol=preferred if name in CANONICAL_MODS else None)
     sizes, unknown = {}, set()
     if name in SIZE_MODS:
         text, sizes, unknown = bump_sizes(text)
@@ -1329,39 +1355,23 @@ def plan_clone(home: Path, name: str, *, dry_run: bool, backup: bool) -> tuple[d
     return finish_plan(result, dst, output, dry_run=dry_run, backup=backup, portable=portable)
 
 
-ACTIVITY_FILES = ("main.js", "model.js", "mod.json", "activity.svg")
-
-
-def plan_activity(home: Path, *, dry_run: bool, backup: bool) -> tuple[dict, Path, Tree, Tree | None]:
-    dst = home / "mods" / "activity-green"
-    output = {Path(name): (0o644, embedded_resource(f"mods/activity-green/{name}")) for name in ACTIVITY_FILES}
-    try:
-        manifest = json.loads(output[Path("mod.json")][1])
-        if not isinstance(manifest, dict) or manifest.get("place") != "none":
-            raise ValueError("expected a layout-only Activity panel")
-    except ValueError as exc:
-        raise Refused(f"Activity mod.json is invalid: {exc}") from exc
-    for name in ("main.js", "model.js"):
-        ok, how = syntax_ok(output[Path(name)][1].decode("utf-8"))
-        if not ok:
-            raise Refused(f"Activity {name} does not parse ({how})")
-    result = {"mod": "activity", "clone": dst.name, "rules": [], "sizes": 0,
-              "unknown": [], "bumps": False, "delta": 0, "syntax": how}
-    return finish_plan(result, dst, output, dry_run=dry_run, backup=backup, portable=ACTIVITY_FILES)
-
-
 def finish_plan(result: dict, dst: Path, output: Tree, *, dry_run: bool, backup: bool,
                 portable: tuple[str, ...] = ()) -> tuple[dict, Path, Tree, Tree | None]:
     previous = None
     if dst.exists() or dst.is_symlink():
         installed = tree_entries(dst)
         extra = sorted(set(installed) - set(output) - HERDR_GENERATED)
+        kept = [path for path in extra if path.name.endswith(PRESERVED_SUFFIXES)]
+        extra = [path for path in extra if path not in kept]
         if extra:
             raise Refused(f"the existing clone has files this run would drop ({', '.join(map(str, extra))}). "
                           "Update the script, or remove those files on purpose.")
         previous = read_tree(dst, without_generated(installed))
         # A rewrite keeps the clone's own Herdr-generated files byte for byte.
         for path in sorted(set(installed) & HERDR_GENERATED):
+            output[path] = (installed[path], (dst / path).read_bytes())
+        # ...and the repository's tests, which never leave the checkout.
+        for path in kept:
             output[path] = (installed[path], (dst / path).read_bytes())
         # Keep an installed bundled resource when only its checkout newline style differs.
         # Other files, content changes and mode changes still require exact equality.
@@ -1410,13 +1420,21 @@ def backup_destination(backups: Path, clone: str) -> Path:
     return backups / f"{prefix}{ordinal:08d}"
 
 
-def prune_backups(backups: Path, clone: str, latest: Path) -> None:
-    pattern = re.compile(re.escape(clone) + r"\.bak-[0-9]{8}-[0-9]{6}(?:-[0-9]{8})?")
+def prune_backups(backups: Path, name: str, latest: Path, *, kind: str = "dirs") -> None:
+    """Keep the two backups older than `latest` (three with it), pruning the rest.
+
+    Clones back up as directories; a replaced asset back up as a single file (`kind="files"`).
+    """
+    pattern = re.compile(re.escape(name) + r"\.bak-[0-9]{8}-[0-9]{6}(?:-[0-9]{8})?")
+    is_kind = (lambda p: p.is_file()) if kind == "files" else (lambda p: p.is_dir())
     siblings = [p for p in backups.iterdir() if p != latest and pattern.fullmatch(p.name)
-                and not p.is_symlink() and p.is_dir()]
+                and not p.is_symlink() and is_kind(p)]
     # A renamed clone retains its old mtime. Use the backup timestamp and ordinal.
     for stale in sorted(siblings, key=lambda p: p.name)[:-2]:
-        shutil.rmtree(stale, ignore_errors=True)
+        if kind == "files":
+            stale.unlink()
+        else:
+            shutil.rmtree(stale, ignore_errors=True)
 
 
 def preflight_backups(home: Path, changes: list, *, backup: bool) -> bool:
@@ -1496,6 +1514,108 @@ def install_plans(home: Path, plans: list, *, backup: bool) -> None:
             print(f"warning: could not prune backups for {clone}: {exc}", file=sys.stderr)
 
 
+def plan_asset(home: Path, relative: str, *, dry_run: bool, backup: bool, force: bool) -> dict:
+    """Decide what a bundled asset needs, writing nothing.
+
+    A file in place and different from the bundled copy is never overwritten by
+    default: the plan refuses and `--force` is the explicit way to replace it.
+    """
+    target = home / relative
+    if target.is_symlink():
+        raise Refused(f"{target} is a link; not deciding what it points at")
+    if target.exists() and not (target.is_file() and S_ISREG(target.stat().st_mode)):
+        raise Refused(f"{target} is not a regular file")
+    wanted = embedded_resource(relative)
+    result: dict = {"asset": relative}
+    if target.exists():
+        if target.read_bytes() == wanted:
+            result.update(kind="same", state="already matches (nothing written)")
+        else:
+            if not force:
+                raise Refused(f"{target} differs from the bundled copy; nothing was written. "
+                              "Run again with --force to replace it (hand-edited files are never "
+                              "overwritten by default; the previous copy goes to "
+                              f"{BACKUP_DIR_NAME}/)")
+            result.update(kind="replace",
+                          state="would replace · " + (f"previous kept in {BACKUP_DIR_NAME}/"
+                                                      if backup else "no backup (--no-backup)"))
+    else:
+        result.update(kind="create", state="would create" if dry_run else "created")
+    return result
+
+
+def preflight_asset_backups(home: Path, plans: list[dict], *, backup: bool) -> None:
+    """Same check the clones do, so a dry run already reports a broken backups directory."""
+    if not backup or not any(plan["kind"] == "replace" for plan in plans):
+        return
+    backups = home / BACKUP_DIR_NAME
+    if backups.is_symlink() or (backups.exists() and not backups.is_dir()):
+        raise Refused(f"expected a real backup directory: {backups}")
+
+
+def write_asset(target: Path, data: bytes) -> None:
+    """Write through a temp file in the same directory; the rename is the commit."""
+    handle, temp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".refresh-tmp", dir=target.parent)
+    temp = Path(temp_name)
+    try:
+        with os.fdopen(handle, "wb") as fh:
+            fh.write(data)
+        try:
+            temp.chmod(0o644)
+        except OSError:
+            pass  # A Windows drive may refuse POSIX modes; the bytes are what matter.
+        os.replace(temp, target)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
+
+
+def install_assets(home: Path, plans: list, *, backup: bool) -> None:
+    """Apply the asset plans one file at a time; the first failure stops the run.
+
+    Single files commit atomically, so a failed asset leaves the previous content
+    (moved back from the backup) exactly as it was.
+    """
+    pending = [plan for plan in plans if plan["kind"] != "same"]
+    if not pending:
+        return
+    backups = home / BACKUP_DIR_NAME
+    for plan in pending:
+        target = home / plan["asset"]
+        saved: Path | None = None
+        made_backups = False
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if plan["kind"] == "replace" and backup:
+                if not backups.exists():
+                    backups.mkdir()
+                    made_backups = True
+                saved = backup_destination(backups, Path(plan["asset"]).name)
+                if saved.exists() or saved.is_symlink():
+                    raise Refused(f"backup already exists: {saved}")
+                target.rename(saved)
+            write_asset(target, embedded_resource(plan["asset"]))
+            if saved is not None:
+                plan["state"] = "replaced" if not backup \
+                    else f"replaced · previous kept as {saved.relative_to(home)}"
+                try:
+                    prune_backups(backups, Path(plan["asset"]).name, saved, kind="files")
+                except OSError as exc:
+                    print(f"warning: could not prune backups for {plan['asset']}: {exc}", file=sys.stderr)
+        except (OSError, Refused) as error:
+            if saved is not None and not target.exists():
+                try:
+                    saved.rename(target)
+                except OSError as recover:
+                    raise Refused(f"{error}; recovery incomplete (previous kept at {saved}): {recover}") from error
+                if made_backups:
+                    try:
+                        backups.rmdir()
+                    except OSError:
+                        pass  # leave it rather than delete something we cannot empty
+            raise Refused(f"{error}; nothing about {plan['asset']} changed") from error
+
+
 def migrate_stray_backups(home: Path, apply: bool = True) -> list[str]:
     """Earlier versions of this script left backups inside mods/; move them out."""
     mods = home / "mods"
@@ -1513,11 +1633,14 @@ def migrate_stray_backups(home: Path, apply: bool = True) -> list[str]:
     return moved
 
 
-def check_layout(home: Path) -> list[str]:
+def check_layout(home: Path, installed: bool = False) -> list[str]:
     """The clones only reach the screen through the layout that names them."""
     layout = home / "layouts" / "my-green.json"
     if not layout.is_file():
-        return ["  note: layouts/my-green.json not found; the clones are only used by that layout"]
+        if installed:
+            return []  # this run just wrote it (or reports it as would create)
+        return ["  note: layouts/my-green.json not found (this script installs it with its "
+                "plain run or --only layout); the clones are only used by that layout"]
     try:
         import json
 
@@ -1553,67 +1676,18 @@ def check_layout(home: Path) -> list[str]:
     return problems or ["  layout my-green.json points every patched block at its clone"]
 
 
-def layout_uses_activity(home: Path) -> bool:
-    layout = home / "layouts" / "my-green.json"
-    try:
-        data = json.loads(read_raw(layout))
-    except (OSError, ValueError):
-        return False  # check_layout reports missing or invalid layouts separately.
-
-    def walk(node):
-        if not isinstance(node, dict):
-            return False
-        content = node.get("content")
-        if isinstance(content, dict) and content.get("mod") == "activity-green":
-            return True
-        children = node.get("children")
-        return isinstance(children, list) and any(walk(child) for child in children)
-
-    return walk(data)
-
-
-def installed_files(directory: Path, names: tuple[str, ...]) -> bool:
-    return directory.is_dir() and not directory.is_symlink() and all(
-        (directory / name).is_file() and not (directory / name).is_symlink() for name in names
-    )
-
-
-def matches_runtime_package(directory: Path, names: tuple[str, ...]) -> bool:
-    if not installed_files(directory, names):
-        return False
-    # A checkout can convert LF to CRLF on Windows. Other changes require an
-    # explicit refresh of the dependency instead of guessing its JS contract.
-    for name in names:
-        installed = (directory / name).read_bytes().replace(b"\r\n", b"\n")
-        expected = embedded_resource(f"mods/{directory.name}/{name}")
-        if installed != expected:
-            return False
-    return True
-
-
-def preflight_dependencies(home: Path, names: list[str], activity_visible: bool) -> None:
-    mods = home / "mods"
-    if activity_visible and "tabs" in names and "activity" not in names:
-        if not matches_runtime_package(mods / "activity-green", ACTIVITY_FILES):
-            raise Refused("Tabs requires Activity from this checkout; also select --only activity")
-    if "activity" in names and "agents" not in names:
-        agents = mods / "agents-green"
-        helper = ("activity-probe.js",)
-        if installed_files(agents, ("main.js",)) and matches_runtime_package(agents, helper):
-            main = read_raw(agents / "main.js")
-            if 'from "./activity-probe.js"' in main and 'publishActivity(' in main and syntax_ok(main)[0]:
-                return
-        raise Refused("Activity requires Agents with the activity reader from this checkout; also select --only agents")
-
-
 def main() -> int:
     home_default = os.environ.get("HERDR_APP_HOME") or str(Path.home() / ".config" / "herdr-app")
-    parser = argparse.ArgumentParser(description="Re-clone and re-patch the Herdr sidebar mods.")
+    parser = argparse.ArgumentParser(description="Re-clone and re-patch the Herdr sidebar mods, and install the bundled layout, themes and settings.")
     parser.add_argument("--home", default=home_default, help=f"Herdr app home (default: {home_default})")
     parser.add_argument("--dry-run", action="store_true", help="report what would change, write nothing")
-    parser.add_argument("--no-backup", action="store_true", help="do not keep the previous clone")
+    parser.add_argument("--no-backup", action="store_true", help="do not keep the previous clone or asset")
+    parser.add_argument("--force", action="store_true", help="replace the bundled assets that differ "
+                        "(their previous file moves into mod-backups/ first; hand edits are never "
+                        "overwritten without it)")
     parser.add_argument("--no-color", action="store_true", help="plain text (also honours NO_COLOR and pipes)")
-    parser.add_argument("--only", action="append", choices=sorted(set(RULES) | {"activity"}), help="refresh just this mod or package Activity (repeatable)")
+    parser.add_argument("--only", action="append", choices=sorted({*RULES, *CANONICAL_MODS, *ASSET_GROUPS}),
+                        help="refresh just this mod, or install one asset group: layout, themes, settings (repeatable)")
     args = parser.parse_args()
 
     global COLOR
@@ -1627,26 +1701,24 @@ def main() -> int:
     total = sum(len(v) for v in RULES.values())
     print(f"{bold('herdr mod refresh')} {dim('v' + VERSION)}")
     print(field("home", str(home)))
-    print(field("script", f"{total} rules \u00b7 {', '.join(sorted(RULES))}"))
+    print(field("script", f"{total} rules \u00b7 {len(ASSETS)} bundled assets \u00b7 "
+                          f"{', '.join(sorted(set(RULES) | CANONICAL_MODS))}"))
     if args.dry_run:
         print(field("mode", yellow("dry run \u2014 nothing will be written")))
     print()
 
-    activity_visible = layout_uses_activity(home)
-    names = list(dict.fromkeys(args.only or [*RULES, *(["activity"] if activity_visible else [])]))
+    names = list(dict.fromkeys([*RULES, *CANONICAL_MODS, *ASSET_GROUPS] if not args.only else args.only))
+    mod_names = [name for name in names if name not in ASSET_GROUPS]
+    asset_rels = list(dict.fromkeys(rel for group in names if group in ASSET_GROUPS
+                                    for rel in ASSET_GROUPS[group]))
     plans: list = []
     failures: list[tuple[str, str]] = []
-    try:
-        preflight_dependencies(home, names, activity_visible)
-    except (Refused, OSError) as exc:
-        failures.append(("dependencies", str(exc)))
-    if not failures:
-        for name in names:
-            try:
-                options = dict(dry_run=args.dry_run, backup=not args.no_backup)
-                plans.append(plan_activity(home, **options) if name == "activity" else plan_clone(home, name, **options))
-            except (Refused, OSError, ValueError) as exc:
-                failures.append((name, str(exc)))
+    for name in mod_names:
+        try:
+            options = dict(dry_run=args.dry_run, backup=not args.no_backup)
+            plans.append(plan_clone(home, name, **options))
+        except (Refused, OSError, ValueError) as exc:
+            failures.append((name, str(exc)))
 
     if not failures:
         try:
@@ -1656,14 +1728,42 @@ def main() -> int:
                 install_plans(home, plans, backup=not args.no_backup)
         except (Refused, OSError) as exc:
             failures.append(("transaction", str(exc)))
-    results = [plan[0] for plan in plans if not failures or plan[0]["kind"] == "same"]
+
+    asset_plans: list = []
+    asset_failures: list[tuple[str, str]] = []
+    for relative in asset_rels:
+        try:
+            asset_plans.append(plan_asset(home, relative, dry_run=args.dry_run,
+                                          backup=not args.no_backup, force=args.force))
+        except (Refused, OSError) as exc:
+            asset_failures.append((relative, str(exc)))
+
+    try:
+        preflight_asset_backups(home, asset_plans, backup=not args.no_backup)
+        if not args.dry_run:
+            install_assets(home, asset_plans, backup=not args.no_backup)
+    except (Refused, OSError) as exc:
+        asset_failures.append(("assets", str(exc)))
+
+    results = [plan[0] for plan in plans]
+    # A refusal rolls back the whole transaction, so in apply mode nothing was written: say so
+    # rather than claim a refresh that did not happen. The pending work still belongs in the
+    # report either way, or the summary claims nothing needs refreshing.
+    if failures and not args.dry_run:
+        for r in results:
+            if r["kind"] == "refresh":
+                r["state"] = "blocked (nothing written)"
 
     for r in results:
         show_mod(r)
-    for name, message in failures:
+    for r in asset_plans:
+        show_asset(r)
+    for name, message in failures + asset_failures:
         show_failure(name, message)
 
-    for note in check_layout(home):
+    layout_installed = any(plan["asset"] == ASSET_GROUPS["layout"][0] and plan["kind"] == "create"
+                           for plan in asset_plans)
+    for note in check_layout(home, installed=layout_installed):
         print(f"  {dim('check')} {note.strip().removeprefix('layout ')}")
     print()
 
@@ -1672,15 +1772,23 @@ def main() -> int:
     def who(*ks: str) -> str:
         return ", ".join(r["mod"] for r, k in zip(results, kinds) if k in ks) or "-"
 
-    refreshed = "would refresh" if args.dry_run else "refreshed"
+    refreshed = "would refresh" if args.dry_run else "pending" if failures else "refreshed"
+    asset_words = ("would create", "would replace") if args.dry_run else ("created", "replaced")
+    asset_kinds = [plan["kind"] for plan in asset_plans]
     print(f"  {bold('summary')}")
     print(f"    {green(refreshed.ljust(15))} {str(kinds.count('refresh')).ljust(2)} {dim(who('refresh'))}")
     print(f"    {dim('already matches'.ljust(15))} {str(kinds.count('same')).ljust(2)} {dim(who('same'))}")
     print(f"    {(cyan if kinds.count('new') else dim)('new'.ljust(15))} {str(kinds.count('new')).ljust(2)} {dim(who('new'))}")
     print(f"    {(red if failures else dim)('refused'.ljust(15))} {str(len(failures)).ljust(2)} {dim(', '.join(n for n, _ in failures) or '-')}")
+    if asset_rels:
+        label = f"{asset_words[0]} {asset_kinds.count('create')} · " \
+                f"{asset_words[1]} {asset_kinds.count('replace')} · " \
+                f"up to date {asset_kinds.count('same')} · " \
+                f"{red('not replaced ' + str(len(asset_failures))) if asset_failures else dim('not replaced 0')}"
+        print(f"    {(red if asset_failures else cyan)('assets'.ljust(15))} {str(len(asset_rels)).ljust(2)} {label}")
     print()
     print(f"  {dim('next')} herdr-app check <home>/mods/<name>{CLONE_SUFFIX} {dim(chr(183))} Herdr hot-reloads mods, no restart")
-    return 1 if failures else 0
+    return 1 if failures or asset_failures else 0
 
 
 if __name__ == "__main__":

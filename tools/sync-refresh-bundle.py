@@ -15,8 +15,9 @@ SOURCES = (
     f'{FIXTURES}/agents.js', f'{FIXTURES}/tabs.js',
     'mods/agents-green/main.js', 'mods/agents-green/activity-probe.js',
     'mods/tabs-green/main.js',
-    'mods/activity-green/main.js', 'mods/activity-green/model.js',
-    'mods/activity-green/mod.json', 'mods/activity-green/activity.svg',
+    'layouts/my-green.json',
+    'themes/verde-neon-cyber.json', 'themes/verde-neon-elegant.json',
+    'settings.json',
 )
 BEGIN = '# BEGIN GENERATED REFRESH BUNDLE\n'
 END = '# END GENERATED REFRESH BUNDLE\n'

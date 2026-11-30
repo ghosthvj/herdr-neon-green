@@ -142,17 +142,10 @@
                       }
                     },
                     {
-                      "id": "issues",
+                      "id": "github",
                       "type": "block",
                       "content": {
-                        "mod": "issues"
-                      }
-                    },
-                    {
-                      "id": "activity",
-                      "type": "block",
-                      "content": {
-                        "mod": "activity-green"
+                        "mod": "github"
                       }
                     }
                   ],

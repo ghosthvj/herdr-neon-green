@@ -47,6 +47,55 @@ class RefreshSafety(unittest.TestCase):
             code = refresh.main()
         return code, out.getvalue(), err.getvalue()
 
+    def test_a_colour_remap_applies_whatever_the_occurrence_count(self):
+        # A pure colour remap is global by nature: pinning it to one occurrence is what
+        # breaks on every Herdr update that adds another use of the same colour.
+        self.rules['hue'] = [('const old = 1;', 'var fresh = 1;', refresh.ANY)]
+        self.put('mods/hue/main.js', b'const old = 1;\nconst old = 1;\nconst old = 1;\n')
+        code, out, err = self.call('--only', 'hue', '--dry-run')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('would create', out)
+
+    def test_a_colour_remap_refuses_when_the_rule_matches_nothing(self):
+        self.rules['gone'] = [('const absent = 1;', 'var fresh = 1;', refresh.ANY)]
+        self.put('mods/gone/main.js', b'const old = 1;\n')
+        code, out, err = self.call('--only', 'gone', '--dry-run')
+        self.assertEqual((code, err), (1, ''), out)
+        self.assertIn('no longer appears', out)
+
+    def test_a_count_mismatch_points_at_the_installed_file_lines(self):
+        # An earlier rule that inserts lines must not shift the line numbers reported for a
+        # later rule: the reader greps the installed file, not the half-patched text.
+        self.rules['shift'] = [('const anchor = 0;', 'const anchor = 0;{{eol}}const added = 1;', 1),
+                               ('const old = 1;', 'const new = 1;', 3)]
+        self.put('mods/shift/main.js', b'const anchor = 0;\nconst old = 1;\n')
+        code, out, err = self.call('--only', 'shift', '--dry-run')
+        self.assertEqual((code, err), (1, ''), out)
+        self.assertIn('found 1', out)
+        self.assertIn('line 2', out)
+
+    def test_a_rule_count_mismatch_says_where_the_matches_are(self):
+        # The refusal has to be actionable on its own: which lines of the installed mod
+        # the rule collided with, so the rule can be updated without a second look.
+        self.rules['many'] = [('const old = 1;', 'const new = 1;', 3)]
+        self.put('mods/many/main.js', b'const old = 1;\nconst mid = 0;\nconst old = 1;\n')
+        code, out, err = self.call('--only', 'many', '--dry-run')
+        self.assertEqual((code, err), (1, ''), out)
+        self.assertIn('found 2', out)
+        self.assertIn('lines 1, 3', out)
+
+    def test_a_refusal_does_not_hide_the_mods_that_would_refresh(self):
+        # One failing mod aborts the transaction, but the report must still say what else
+        # was pending: hiding it makes the summary claim nothing needs refreshing.
+        self.rules['broken'] = [('const old = 1;', 'const other = 1;', 2)]
+        self.put('mods/broken/main.js', b'const old = 1;\r\n')
+        self.put('mods/tabs-green/main.js', b'const old = 1;\r\n')
+        code, out, err = self.call('--only', 'broken', '--only', 'tabs', '--dry-run')
+        self.assertEqual((code, err), (1, ''))
+        self.assertIn('tabs-green', out)
+        self.assertRegex(out, r'would refresh\s+1\s+tabs')
+        self.assertRegex(out, r'refused\s+1\s+broken')
+
     def test_dry_run_refuses_extra_files_without_touching_staging(self):
         self.put('mods/.tabs-green.staging/sentinel', b'keep')
         self.put('mods/tabs-green/main.js', b'const updated = 1;\r\n')
@@ -56,6 +105,17 @@ class RefreshSafety(unittest.TestCase):
         self.assertEqual((code, err), (1, ''))
         self.assertIn('local.txt', out)
         self.assertEqual(self.snapshot(), before)
+
+    def test_repo_owned_tests_survive_a_refresh_instead_of_refusing(self):
+        # The checkout ships *.test.mjs beside the clone; a rerun must carry them over,
+        # not refuse and not drop them.
+        self.put('mods/tabs-green/main.js', b'const updated = 1;\r\n')
+        test = b'import "node:test";\r\n'
+        self.put('mods/tabs-green/titles.test.mjs', test)
+        code, out, err = self.call('--only', 'tabs')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertEqual((self.home / 'mods/tabs-green/titles.test.mjs').read_bytes(), test)
+        self.assertNotIn('would drop', out)
 
     def test_successful_dry_run_preserves_tree_and_directory_timestamps(self):
         self.put('mods/.tabs-green.staging/sentinel', b'keep')
@@ -169,17 +229,185 @@ class RefreshSafety(unittest.TestCase):
         self.assertIn('already matches', out)
         self.assertEqual(self.snapshot(), before)
 
+class RefreshAssets(unittest.TestCase):
+    """The bundled personalization files install next to the clones, without clobbering hand edits."""
+
+    assets = ('layouts/my-green.json', 'themes/verde-neon-cyber.json',
+              'themes/verde-neon-elegant.json', 'settings.json')
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.mods = self.home / 'mods'
+        self.mods.mkdir()
+        self.rules = {'tabs': [('const old = 1;', 'const updated = 1;', 1)]}
+        for name in self.rules:
+            self.put(f'mods/{name}/main.js', b'const old = 1;\r\n')
+        self.put('installed.json', b'{"preserve":true}\n')
+
+    def put(self, relative, data):
+        file = self.home / relative
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(data)
+        return file
+
+    def snapshot(self):
+        return {str(p.relative_to(self.home)): p.read_bytes() if p.is_file() else None
+                for p in self.home.rglob('*')}
+
+    def call(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(refresh, 'RULES', self.rules), patch.object(refresh, 'SIZE_MODS', set()), \
+             patch.object(refresh, 'EXTRA_FILES', {}), patch.object(refresh, 'CANONICAL_MODS', set()), \
+             patch.object(sys, 'argv', ['refresh', '--home', str(self.home), '--no-color', *args]), \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = refresh.main()
+        return code, out.getvalue(), err.getvalue()
+
+    def backup_names(self):
+        return sorted(p.name for p in (self.home / 'mod-backups').iterdir()) if (self.home / 'mod-backups').exists() else []
+
+    def test_plain_run_installs_all_four_assets_on_an_empty_home(self):
+        code, out, err = self.call()
+        self.assertEqual((code, err), (0, ''))
+        for relative in self.assets:
+            self.assertEqual((self.home / relative).read_bytes(), refresh.embedded_resource(relative))
+        self.assertIn('created', out)
+        self.assertIn('refreshed', out)
+        before = self.snapshot()
+        code, out, err = self.call()
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('already matches', out)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_identical_assets_write_nothing(self):
+        for relative in self.assets:
+            self.put(relative, refresh.embedded_resource(relative))
+        flags = ('--only', 'layout', '--only', 'themes', '--only', 'settings')
+        before = self.snapshot()
+        code, out, err = self.call(*flags)
+        self.assertEqual((code, err), (0, ''))
+        for relative in self.assets:
+            self.assertIn(relative, out)
+        self.assertNotIn('previous kept', out)
+        self.assertEqual(self.backup_names(), [])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_differing_settings_refuse_without_force(self):
+        self.put('settings.json', b'{"theme":"other"}\n')
+        before = self.snapshot()
+        code, out, err = self.call()
+        self.assertEqual((code, err), (1, ''))
+        self.assertIn('settings.json', out)
+        self.assertIn('--force', out)
+        self.assertEqual((self.home / 'settings.json').read_bytes(), b'{"theme":"other"}\n')
+        self.assertEqual(self.backup_names(), [])
+        # The other three assets are independent: missing ones still install, clones still refresh.
+        self.assertEqual((self.home / 'layouts/my-green.json').read_bytes(), refresh.embedded_resource('layouts/my-green.json'))
+        self.assertEqual((self.home / 'installed.json').read_bytes(), b'{"preserve":true}\n')
+        self.assertEqual((self.home / 'themes/verde-neon-cyber.json').read_bytes(),
+                         refresh.embedded_resource('themes/verde-neon-cyber.json'))
+        self.assertEqual((self.home / 'themes/verde-neon-elegant.json').read_bytes(),
+                         refresh.embedded_resource('themes/verde-neon-elegant.json'))
+
+    def test_dry_run_writes_nothing_when_assets_are_missing(self):
+        before = self.snapshot()
+        code, out, err = self.call('--dry-run')
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('would create', out)
+        for relative in self.assets:
+            self.assertIn(relative, out)
+            self.assertFalse((self.home / relative).exists())
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.backup_names(), [])
+
+    def test_dry_run_reports_differing_assets_and_writes_nothing(self):
+        for relative in self.assets:
+            self.put(relative, b'{"stale":true}\n')
+        before = self.snapshot()
+        code, out, err = self.call('--dry-run')
+        self.assertEqual((code, err), (1, ''))
+        self.assertIn('--force', out)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.backup_names(), [])
+        code, out, err = self.call('--dry-run', '--force')
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('would replace', out)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.backup_names(), [])
+
+    def test_force_replaces_differing_assets_and_backs_up_previous(self):
+        for relative in self.assets:
+            self.put(relative, b'{"hand edited":true}\n')
+        code, out, err = self.call('--force')
+        self.assertEqual((code, err), (0, ''))
+        for relative in self.assets:
+            self.assertEqual((self.home / relative).read_bytes(), refresh.embedded_resource(relative))
+        backs = {relative: list((self.home / 'mod-backups').glob(Path(relative).name + '.bak-*'))
+                 for relative in self.assets}
+        self.assertTrue(all(len(paths) == 1 for paths in backs.values()), backs)
+        for relative, paths in backs.items():
+            self.assertEqual(paths[0].read_bytes(), b'{"hand edited":true}\n')
+        self.assertIn('previous kept as mod-backups/', out.replace('\\', '/'))
+        before = self.snapshot()
+        code, out, err = self.call()
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn('already matches', out)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_force_only_touches_differing_assets(self):
+        differing = 'settings.json'
+        self.put(differing, b'{"hand edited":true}\n')
+        for relative in set(self.assets) - {differing}:
+            self.put(relative, refresh.embedded_resource(relative))
+        flags = ('--only', 'layout', '--only', 'themes', '--only', 'settings')
+        before = self.snapshot()
+        code, out, err = self.call(*flags, '--force')
+        self.assertEqual((code, err), (0, ''))
+        self.assertEqual((self.home / 'settings.json').read_bytes(), refresh.embedded_resource('settings.json'))
+        self.assertEqual(self.backup_names(),
+                         [p.name for p in (self.home / 'mod-backups').glob('settings.json.bak-*')])
+        for relative in set(self.assets) - {differing}:
+            self.assertEqual((self.home / relative).read_bytes(), refresh.embedded_resource(relative))
+        after = self.snapshot()
+        rest = {k: v for k, v in after.items() if k != differing and not k.startswith('mod-backups')}
+        self.assertEqual(rest, {k: v for k, v in before.items() if k != differing})
+
+    def test_only_layout_installs_only_the_layout(self):
+        code, out, err = self.call('--only', 'layout')
+        self.assertEqual((code, err), (0, ''))
+        self.assertEqual((self.home / 'layouts/my-green.json').read_bytes(), refresh.embedded_resource('layouts/my-green.json'))
+        self.assertFalse((self.home / 'themes').exists())
+        self.assertFalse((self.home / 'settings.json').exists())
+        self.assertFalse((self.home / 'mods/tabs-green').exists())
+        self.assertIn('created', out)
+
+    def test_only_themes_and_settings_select_their_own_files(self):
+        code, out, err = self.call('--only', 'themes')
+        self.assertEqual((code, err), (0, ''))
+        for theme in ('verde-neon-cyber.json', 'verde-neon-elegant.json'):
+            relative = f'themes/{theme}'
+            self.assertEqual((self.home / relative).read_bytes(), refresh.embedded_resource(relative))
+        self.assertFalse((self.home / 'layouts/my-green.json').exists())
+        self.assertFalse((self.home / 'settings.json').exists())
+        code, out, err = self.call('--only', 'settings')
+        self.assertEqual((code, err), (0, ''))
+        self.assertEqual((self.home / 'settings.json').read_bytes(), refresh.embedded_resource('settings.json'))
+        self.assertFalse((self.home / 'layouts/my-green.json').exists())
+
+
 class RefreshInstallRecheck(unittest.TestCase):
     """Herdr writes into its mods while this runs; the pre-install re-check compares bytes only."""
 
     root = Path(__file__).resolve().parents[1]
     fixture = root / 'tests/fixtures/herdr-v0.1.16'
-    flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+    flags = ('--only', 'agents', '--only', 'tabs')
 
     def build_home(self, directory):
         home = Path(directory) / 'home'
         (home / 'layouts').mkdir(parents=True)
-        (home / 'layouts/my-green.json').write_bytes(b'{"content":{"mod":"activity-green"}}\n')
+        (home / 'layouts/my-green.json').write_bytes(b'{"content":{"mod":"better-files"}}\n')
         for name in ('agents', 'tabs'):
             target = home / 'mods' / name / 'main.js'
             target.parent.mkdir(parents=True)
@@ -207,7 +435,7 @@ class RefreshInstallRecheck(unittest.TestCase):
         return code, out.getvalue(), err.getvalue(), bool(fired)
 
     def arm(self, home):
-        for name in ('agents', 'tabs', 'activity'):
+        for name in ('agents', 'tabs'):
             main = home / 'mods' / f'{name}-green' / 'main.js'
             main.write_bytes(main.read_bytes() + b'\n// local tweak\n')
 
@@ -223,11 +451,11 @@ class RefreshInstallRecheck(unittest.TestCase):
                     os.chmod(path, 0o700 if path.is_dir() else 0o600)
 
             code, out, err, fired = self.run_refresh(
-                home, lambda _home: [herdr_chmods(home / 'mods' / f'{name}-green') for name in ('agents', 'tabs', 'activity')])
+                home, lambda _home: [herdr_chmods(home / 'mods' / f'{name}-green') for name in ('agents', 'tabs')])
             self.assertTrue(fired)
             self.assertEqual((code, err), (0, ''), out)
             self.assertNotIn('clone changed since planning', out)
-            self.assertRegex(out, r'refreshed\s+3')
+            self.assertRegex(out, r'refreshed\s+2')
 
     def test_content_change_between_planning_and_install_still_refuses(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -242,8 +470,7 @@ class RefreshInstallRecheck(unittest.TestCase):
             self.assertIn('clone changed since planning', out)
             self.assertIn('no selected clone was replaced', out)
             self.assertEqual((home / 'mods/tabs-green/main.js').read_bytes(), b'// herdr rewrote this\n')
-            for name in ('agents', 'activity'):
-                self.assertTrue((home / 'mods' / f'{name}-green/main.js').read_bytes().endswith(b'// local tweak\n'))
+            self.assertTrue((home / 'mods/agents-green/main.js').read_bytes().endswith(b'// local tweak\n'))
             self.assertFalse((home / 'mod-backups').exists())
 
 
@@ -265,7 +492,6 @@ class RefreshInstallRecheck(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in (home / 'mods').glob('.refresh-*')), [])
             self.assertFalse((home / 'mod-backups').exists())
             self.assertTrue((home / 'mods/agents-green/main.js').read_bytes().endswith(b'// local tweak\n'))
-            self.assertTrue((home / 'mods/activity-green/main.js').read_bytes().endswith(b'// local tweak\n'))
 
 
 class RefreshModeDrift(unittest.TestCase):
@@ -282,7 +508,7 @@ class RefreshModeDrift(unittest.TestCase):
     def build_home(self, root):
         home = Path(root) / 'home'
         (home / 'layouts').mkdir(parents=True)
-        (home / 'layouts/my-green.json').write_bytes(b'{"content":{"mod":"activity-green"}}\n')
+        (home / 'layouts/my-green.json').write_bytes(b'{"content":{"mod":"better-files"}}\n')
         for name in ('agents', 'tabs'):
             target = home / 'mods' / name / 'main.js'
             target.parent.mkdir(parents=True)
@@ -301,7 +527,7 @@ class RefreshModeDrift(unittest.TestCase):
                 for path in Path(home).rglob('*')}
 
     def test_directory_and_source_mode_drift_does_not_refresh(self):
-        flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+        flags = ('--only', 'agents', '--only', 'tabs')
         with tempfile.TemporaryDirectory() as directory:
             home = self.build_home(directory)
             self.assertEqual(self.run_refresh(home, *flags).returncode, 0)
@@ -311,27 +537,27 @@ class RefreshModeDrift(unittest.TestCase):
             for options in (('--dry-run',), ()):
                 result = self.run_refresh(home, *flags, *options)
                 self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
-                self.assertIn('already matches 3', result.stdout)
+                self.assertIn('already matches 2', result.stdout)
                 self.assertEqual(self.snapshot(home), before)
             self.assertEqual((home / 'mods/tabs-green/empty.txt').read_bytes(), b'')
             self.assertEqual((home / 'mods/tabs-green/nested/a.txt').read_bytes(), b'a\n')
             self.assertFalse((home / 'mod-backups').exists())
 
     def test_mode_drift_does_not_hide_real_content_drift(self):
-        flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+        flags = ('--only', 'agents', '--only', 'tabs')
         with tempfile.TemporaryDirectory() as directory:
             home = self.build_home(directory)
             self.assertEqual(self.run_refresh(home, *flags).returncode, 0)
             self.chmod_tree(home / 'mods/tabs-green', 0o700, 0o700)
             inode = (home / 'mods/tabs-green').stat().st_ino
-            edited = home / 'mods/activity-green/model.js'
+            edited = home / 'mods/agents-green/gentle-shell.svg'
             edited.write_bytes(b'// locally edited\n')
             result = self.run_refresh(home, *flags)
             self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
             self.assertIn('refreshed       1', result.stdout)
-            self.assertIn('already matches 2', result.stdout)
+            self.assertIn('already matches 1', result.stdout)
             self.assertEqual((home / 'mods/tabs-green').stat().st_ino, inode)
-            self.assertEqual(edited.read_bytes(), (self.root / 'mods/activity-green/model.js').read_bytes())
+            self.assertEqual(edited.read_bytes(), refresh.EXTRA_FILES['agents']['gentle-shell.svg'].encode('utf-8'))
 
 
 class RefreshCanonical(unittest.TestCase):
@@ -397,8 +623,8 @@ class RefreshCanonical(unittest.TestCase):
             self.assertEqual(clone.read_bytes(), before)
 
 
-    def prepare_activity_layout(self, home):
-        paths = {'layouts/my-green.json': b'{"children":[{"id":"files","content":{"mod":"better-files"}},{"content":{"mod":"activity-green"}}]}\n',
+    def prepare_layout(self, home):
+        paths = {'layouts/my-green.json': b'{"children":[{"id":"files","content":{"mod":"better-files"}}]}\n',
                  'installed.json': b'{"keep":true}\n', 'shared.json': b'{"keep":true}\n'}
         for name, data in paths.items():
             path = home / name
@@ -410,85 +636,13 @@ class RefreshCanonical(unittest.TestCase):
             target.write_bytes((self.fixture / f'{name}.js').read_bytes())
         return paths
 
-    def test_activity_dependencies_require_explicit_selection_without_touching_layout(self):
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory)
-            preserved = self.prepare_activity_layout(home)
-            invalid = [(['--only', 'tabs'], 'requires Activity'), (['--only', 'activity'], 'requires Agents')]
-            for args, diagnostic in invalid:
-                before = set(home.rglob('*'))
-                for flags in ([], ['--dry-run']):
-                    result = self.run_refresh(home, *args, *flags)
-                    self.assertEqual((result.returncode, result.stderr), (1, ''), result.stdout)
-                    self.assertIn(diagnostic, result.stdout)
-                    self.assertEqual(set(home.rglob('*')), before)
-            args = ['--only', 'agents', '--only', 'tabs', '--only', 'activity']
-            before = set(home.rglob('*'))
-            dry = self.run_refresh(home, *args, '--dry-run')
-            self.assertEqual((dry.returncode, dry.stderr), (0, ''), dry.stdout)
-            self.assertIn('activity -> activity-green', dry.stdout)
-            self.assertEqual(set(home.rglob('*')), before)
-            apply = self.run_refresh(home, *args)
-            self.assertEqual((apply.returncode, apply.stderr), (0, ''), apply.stdout)
-            activity = home / 'mods/activity-green'
-            self.assertEqual({p.name for p in activity.iterdir()}, {'activity.svg', 'main.js', 'mod.json', 'model.js'})
-            for path in activity.iterdir():
-                self.assertEqual(path.read_bytes(), (self.root / 'mods/activity-green' / path.name).read_bytes())
-            for path, data in preserved.items():
-                self.assertEqual((home / path).read_bytes(), data)
-            self.assertEqual(self.run_refresh(home, '--only', 'tabs').returncode, 0)
-            self.assertEqual(self.run_refresh(home, '--only', 'activity').returncode, 0)
-            self.assertFalse((home / 'mod-backups').exists())
-
-    def test_only_tabs_does_not_require_or_install_activity_without_a_layout_binding(self):
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory)
-            self.prepare_activity_layout(home)
-            (home / 'layouts/my-green.json').write_bytes(b'{"content":{"mod":"better-files"}}')
-            result = self.run_refresh(home, '--only', 'tabs')
-            self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
-            self.assertTrue((home / 'mods/tabs-green/main.js').is_file())
-            self.assertFalse((home / 'mods/activity-green').exists())
-            self.assertFalse((home / 'mods/agents-green').exists())
-
-
-    def test_broken_installed_dependencies_are_refused_without_writes(self):
-        cases = (
-            ('agents-green/activity-probe.js', b'export {};\n', 'activity', 'requires Agents'),
-            ('activity-green/mod.json', b'{\n', 'tabs', 'requires Activity'),
-        )
-        for relative, payload, selection, diagnostic in cases:
-            with self.subTest(dependency=relative), tempfile.TemporaryDirectory() as directory:
-                home = Path(directory)
-                self.prepare_activity_layout(home)
-                setup = self.run_refresh(home, '--only', 'agents', '--only', 'activity')
-                self.assertEqual((setup.returncode, setup.stderr), (0, ''), setup.stdout)
-                if selection == 'activity':
-                    dest = home / 'mods/activity-green'
-                    for path in dest.iterdir():
-                        path.unlink()
-                    dest.rmdir()
-                (home / 'mods' / relative).write_bytes(payload)
-                def snapshot():
-                    return {p.relative_to(home): (p.stat().st_ino, p.stat().st_mtime_ns,
-                            p.read_bytes() if p.is_file() else None) for p in home.rglob('*')}
-                before = snapshot()
-                for flags in (('--dry-run',), ()):
-                    with self.subTest(flags=flags):
-                        result = self.run_refresh(home, '--only', selection, *flags)
-                        self.assertEqual((result.returncode, result.stderr), (1, ''), result.stdout)
-                        self.assertIn(diagnostic, result.stdout)
-                        self.assertEqual(snapshot(), before)
-
-
     def test_herdr_generated_files_in_a_clone_do_not_block_a_refresh(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
-            self.prepare_activity_layout(home)
-            flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+            self.prepare_layout(home)
+            flags = ('--only', 'agents', '--only', 'tabs')
             self.assertEqual(self.run_refresh(home, *flags).returncode, 0)
-            generated = [home / 'mods/tabs-green/gpui-kit.d.ts', home / 'mods/tabs-green/jsconfig.json',
-                         home / 'mods/activity-green/gpui-kit.d.ts', home / 'mods/activity-green/jsconfig.json']
+            generated = [home / 'mods/tabs-green/gpui-kit.d.ts', home / 'mods/tabs-green/jsconfig.json']
             for path in generated:
                 path.write_bytes(b'// Herdr regenerates this per installed mod\n')
             before = {p: p.read_bytes() for p in generated}
@@ -506,8 +660,8 @@ class RefreshCanonical(unittest.TestCase):
     def test_other_unexpected_files_still_refuse(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
-            self.prepare_activity_layout(home)
-            flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+            self.prepare_layout(home)
+            flags = ('--only', 'agents', '--only', 'tabs')
             self.assertEqual(self.run_refresh(home, *flags).returncode, 0)
             (home / 'mods/tabs-green/notes.txt').write_bytes(b'mine\n')
             result = self.run_refresh(home, *flags)
@@ -517,11 +671,11 @@ class RefreshCanonical(unittest.TestCase):
     def test_embedded_resources_keep_installed_crlf_when_content_matches(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
-            self.prepare_activity_layout(home)
-            flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+            self.prepare_layout(home)
+            flags = ('--only', 'agents', '--only', 'tabs')
             result = self.run_refresh(home, *flags)
             self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
-            files = [home / 'mods/agents-green/activity-probe.js', *sorted((home / 'mods/activity-green').iterdir())]
+            files = [home / 'mods/agents-green/activity-probe.js']
             for file in files:
                 file.write_bytes(file.read_bytes().replace(b'\n', b'\r\n'))
             def snapshot():
@@ -531,7 +685,7 @@ class RefreshCanonical(unittest.TestCase):
             for options in (('--dry-run',), ()):
                 result = self.run_refresh(home, *flags, *options)
                 self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
-                self.assertEqual(result.stdout.count('already matches (nothing written)'), 3, result.stdout)
+                self.assertEqual(result.stdout.count('already matches (nothing written)'), 2, result.stdout)
                 self.assertEqual(snapshot(), before)
 
     def test_embedded_bundle_matches_its_source_files(self):
@@ -555,8 +709,8 @@ class RefreshCanonical(unittest.TestCase):
             standalone = isolated / 'refresh-mod-clones.py'
             shutil.copyfile(self.root / standalone.name, standalone)
             home = root / 'home'
-            protected = self.prepare_activity_layout(home)
-            flags = ['--only', 'agents', '--only', 'tabs', '--only', 'activity']
+            protected = self.prepare_layout(home)
+            flags = ['--only', 'agents', '--only', 'tabs']
             def run(*options):
                 return subprocess.run([sys.executable, '-B', str(standalone), '--home', str(home),
                                        '--no-color', *options], cwd=isolated, capture_output=True, text=True)
@@ -571,8 +725,7 @@ class RefreshCanonical(unittest.TestCase):
             self.assertEqual(snapshot(), before)
             applied = run(*flags)
             self.assertEqual((applied.returncode, applied.stderr), (0, ''), applied.stdout)
-            for name, files in {'agents-green': ['main.js', 'activity-probe.js'], 'tabs-green': ['main.js'],
-                                'activity-green': ['main.js', 'mod.json', 'model.js', 'activity.svg']}.items():
+            for name, files in {'agents-green': ['main.js', 'activity-probe.js'], 'tabs-green': ['main.js']}.items():
                 for file in files:
                     source = (self.root / 'mods' / name / file).read_bytes().replace(b'\r\n', b'\n')
                     result = (home / 'mods' / name / file).read_bytes().replace(b'\r\n', b'\n')
@@ -581,7 +734,7 @@ class RefreshCanonical(unittest.TestCase):
                 self.assertEqual((home / relative).read_bytes(), contents)
             self.assertEqual(list(isolated.iterdir()), [standalone])
             after = snapshot()
-            repeat = run('--only', 'tabs', '--only', 'activity')
+            repeat = run('--only', 'tabs')
             self.assertEqual((repeat.returncode, repeat.stderr), (0, ''), repeat.stdout)
             self.assertIn('already matches', repeat.stdout)
             self.assertEqual(snapshot(), after)
@@ -590,8 +743,8 @@ class RefreshCanonical(unittest.TestCase):
     def test_refresh_keeps_generated_files_when_a_clone_is_rewritten(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
-            self.prepare_activity_layout(home)
-            flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+            self.prepare_layout(home)
+            flags = ('--only', 'agents', '--only', 'tabs')
             self.assertEqual(self.run_refresh(home, *flags).returncode, 0)
             generated = [home / 'mods/tabs-green/gpui-kit.d.ts', home / 'mods/tabs-green/herdr.d.ts',
                          home / 'mods/tabs-green/jsconfig.json']
@@ -611,11 +764,11 @@ class RefreshCanonical(unittest.TestCase):
     def test_generated_files_in_a_base_mod_are_not_cloned_and_repeat_settles(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
-            self.prepare_activity_layout(home)
+            self.prepare_layout(home)
             for name in ('agents', 'tabs'):
                 for generated in ('gpui-kit.d.ts', 'herdr.d.ts', 'jsconfig.json'):
                     (home / 'mods' / name / generated).write_bytes(b'// Herdr generates this per installed mod\n')
-            flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+            flags = ('--only', 'agents', '--only', 'tabs')
             first = self.run_refresh(home, *flags)
             self.assertEqual((first.returncode, first.stderr), (0, ''), first.stdout)
             for name in ('agents-green', 'tabs-green'):
@@ -630,22 +783,20 @@ class RefreshCanonical(unittest.TestCase):
     def test_generated_files_survive_a_rewrite_without_backups(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
-            self.prepare_activity_layout(home)
-            flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+            self.prepare_layout(home)
+            flags = ('--only', 'agents', '--only', 'tabs')
             self.assertEqual(self.run_refresh(home, *flags).returncode, 0)
             stubs = {home / 'mods/tabs-green/herdr.d.ts': b'// stub\r\n// no final newline',
-                     home / 'mods/agents-green/gpui-kit.d.ts': b'{"agents":true}',
-                     home / 'mods/activity-green/jsconfig.json': b''}
+                     home / 'mods/agents-green/gpui-kit.d.ts': b'{"agents":true}'}
             for path, data in stubs.items():
                 path.write_bytes(data)
             expected = {path: path.read_bytes() for path in stubs}
             for mod in ('tabs', 'agents'):
                 source = home / 'mods' / mod / 'main.js'
                 source.write_bytes(source.read_bytes() + b'\n// upstream addition\n')
-            (home / 'mods/activity-green/main.js').write_bytes(b'// locally edited\n')
             applied = self.run_refresh(home, *flags, '--no-backup')
             self.assertEqual((applied.returncode, applied.stderr), (0, ''), applied.stdout)
-            self.assertIn('refreshed       3', applied.stdout)
+            self.assertIn('refreshed       2', applied.stdout)
             self.assertNotIn('previous kept', applied.stdout)
             self.assertEqual({path: path.read_bytes() for path in stubs}, expected)
             self.assertFalse((home / 'mod-backups').exists())
@@ -653,8 +804,8 @@ class RefreshCanonical(unittest.TestCase):
     def test_refusal_ignores_generated_but_names_other_extra_files(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
-            self.prepare_activity_layout(home)
-            flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+            self.prepare_layout(home)
+            flags = ('--only', 'agents', '--only', 'tabs')
             self.assertEqual(self.run_refresh(home, *flags).returncode, 0)
             (home / 'mods/tabs-green/herdr.d.ts').write_bytes(b'// stub\r\n')
             (home / 'mods/tabs-green/notes.txt').write_bytes(b'mine\n')
@@ -679,10 +830,10 @@ class RefreshCanonical(unittest.TestCase):
         import os
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
-            self.prepare_activity_layout(home)
-            flags = ('--only', 'agents', '--only', 'tabs', '--only', 'activity')
+            self.prepare_layout(home)
+            flags = ('--only', 'agents', '--only', 'tabs')
             self.assertEqual(self.run_refresh(home, *flags).returncode, 0)
-            for path in [home / 'mods/agents-green/activity-probe.js', *(home / 'mods/activity-green').iterdir()]:
+            for path in [home / 'mods/agents-green/activity-probe.js']:
                 os.chmod(path, 0o777)
             def snapshot():
                 return {p.relative_to(home): p.read_bytes() for p in home.rglob('*') if p.is_file()}
@@ -690,6 +841,6 @@ class RefreshCanonical(unittest.TestCase):
             for options in (('--dry-run',), ()):
                 result = self.run_refresh(home, *flags, *options)
                 self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
-                self.assertIn('already matches 3', result.stdout)
+                self.assertIn('already matches 2', result.stdout)
                 self.assertEqual(snapshot(), before)
             self.assertFalse((home / 'mod-backups').exists())
