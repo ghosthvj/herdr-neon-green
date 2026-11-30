@@ -15,7 +15,7 @@ mods y cómo diagnosticar problemas o volver atrás. La paleta está documentada
 | `backgrounds/matrix-rain.png` | Lluvia de katakana que se ve detrás de los terminales gracias a `terminal_opacity` | Sí |
 | `settings.json` | Activa el tema, fija las fuentes y el tamaño | Sí |
 | `mods/*-green/` | Cuatro clones de mods de Herdr con el sidebar en `--surface`, la rosa de gentle-shell, el modo de orden `Zones` y el botón de GitHub | Sí |
-| `mods/github/` y `mods/git/` | [herdr-github](https://github.com/alarboulletmarin/herdr-github) (MIT): panel de GitHub y diálogo de cambios. **No se incluyen acá**, se bajan de su repo y se les aplican dos parches | Sí, se bajan de su repo |
+| `mods/github/` y `mods/git/` | [herdr-github](https://github.com/alarboulletmarin/herdr-github) (MIT): panel de GitHub y diálogo de cambios. **No se incluyen acá**, se bajan de su repo; `refresh-mod-clones.py` le aplica los dos parches a `mods/github/main.js` | Sí, se bajan de su repo |
 | `mods/issues/` | Retirado: el panel de [herdr-issues](https://github.com/jankeesvw/herdr-issues) que usaba este layout ya no se incluye | No |
 | — (no viven acá) | [better-files](https://github.com/munza/herdr-mods/tree/main/better-files) y [better-changes](https://github.com/munza/herdr-mods/tree/main/better-changes) (Apache-2.0): el árbol de archivos y el panel Git que usa el layout | Sí, se bajan de su repo |
 | `refresh-mod-clones.py` | Re-clona y re-parchea los cuatro mods desde el Herdr instalado, e instala el layout, los temas y `settings.json` en una máquina limpia | No (es una herramienta) |
@@ -181,8 +181,10 @@ re-rendered*. Si pasa, se baja ese número en el `mod.json` **instalado** (no en
 ### Los mods `github` y `git` (terceros, con un parche de claves)
 
 Son dos mods de [`alarboulletmarin/herdr-github`](https://github.com/alarboulletmarin/herdr-github) (MIT) que
-**este repo no incluye**: se descargan de su upstream y sobre esa copia hay que aplicar **dos parches locales**,
-descritos abajo. Viven en `.gitignore`, igual que los de `munza/herdr-mods`.
+**este repo no incluye**: se descargan de su upstream, y sobre esa copia van **dos parches locales**
+descritos abajo. No hay que aplicarlos a mano: `refresh-mod-clones.py` —en la corrida normal, o con
+`--only github`— los re-aplica sobre `mods/github/main.js`. Viven en `.gitignore`, igual que los de
+`munza/herdr-mods`.
 
 `mods/github` es el panel: issues, pull requests con draft/review/checks, CI con re-ejecución, milestones,
 projects, repos y briefs para agentes. `mods/git` es el diálogo de cambios: stage por archivo, carpeta o hunk,
@@ -196,10 +198,18 @@ Del tercer mod del upstream, `tabs-github`, **no se copió nada**: su bloque `ta
 (`if (!cwd || on) return`), así que un terminal en WSL o en otra máquina quedaba siempre en "No repository".
 `repoOf(cwd, on)` ya pasaba `on` a `exec`, así que la condición ahora es `if (!cwd) return`. Está reportado
 upstream en [alarboulletmarin/herdr-github#6](https://github.com/alarboulletmarin/herdr-github/pull/6), que
-incluye su propio test; en la copia local hay que aplicar el cambio a mano.
+incluye su propio test, y el refresco lo aplica.
 
-Si volvés a copiar el upstream, hay que volver a aplicar los dos parches: las cuatro referencias de claves y
-la condición de `follow()`.
+Si volvés a copiar el upstream, no hace falta re-aplicar nada a mano: corran `refresh-mod-clones.py`
+(o `--only github`) y los dos parches vuelven a su lugar. Es idempotente:
+
+- si el parche ya está —por una pasada anterior, o porque el upstream fusiona #6— lo reporta como ya
+  presente (`already there`) y no escribe nada;
+- si `mods/github/main.js` no está instalado, lo reporta como opcional y la corrida sigue con código 0;
+- si el upstream reestructuró el código y el parche ya no matchea, avisa con el nombre del parche y deja
+  el archivo como está (no adivina dónde insertarlo), sin fallar la corrida;
+- al escribir guarda la copia previa en `mod-backups/` con la misma convención que los assets
+  (y respeta `--no-backup` y `--dry-run` igual que ellos), y verifica el resultado con `node --check`.
 
 **Cómo queda conectado.**
 
@@ -213,9 +223,11 @@ la condición de `follow()`.
 - `mods/git` **no tiene bloque en el layout**: `mods/github/actions.js` lo abre como overlay
   (`openOverlay({ mod: "git", … })`). La pestaña Changes sigue siendo `better-changes`.
 
-**Lo que no hace `refresh-mod-clones.py`.** El script bundlea sólo el set `-green`: un refresco deja estas dos
-carpetas intactas, pero tampoco las actualiza. Quedan como los copiaste. La conducta descrita más abajo en
-Mantenimiento sólo rige para ese set: si el upstream cambia, toca recopiarlo a mano.
+**Lo que sí y no hace `refresh-mod-clones.py`.** El script re-aplica los dos parches sobre
+`mods/github/main.js` (ver arriba), pero no descarga ni actualiza esta carpeta ni `mods/git`: sigue la
+copia del upstream que bajaste, y si el panel cambia de forma, el parche queda reportado como aviso y
+toca mirar el upstream a mano. La conducta descrita en Mantenimiento rige sólo para el set `-green`:
+si ese upstream cambia, toca recopiarlo a mano.
 
 **Para volver atrás:** sacar el hijo `github` de `panel-body`, el `"github"` del bucle `for (const id of
 ["github"])` y el `.when(…)` del botón en `mods/tabs-green/main.js`, y ajustar en consecuencia la prueba
@@ -254,6 +266,12 @@ mueve el anterior a `mod-backups/` (igual que con los clones: la convención de 
 de los 3 más recientes por archivo son las mismas). `--dry-run` reporta todas estas decisiones sin
 escribir nada, tampoco los backups. Con `--only layout`, `--only themes` o `--only settings` se
 instala sólo el grupo nombrado (un `--only` con nombres de mods no instala archivos propios).
+Por fuera de ese bundle, `--only github` —o la corrida normal— re-aplica los dos parches de
+[`alarboulletmarin/herdr-github`](https://github.com/alarboulletmarin/herdr-github) sobre
+`mods/github/main.js` cuando el mod está instalado: cada parche se aplica, se reporta como ya
+presente o —si el upstream cambió la forma del código— queda avisado sin escribir nada. La copia
+previa va a `mod-backups/main.js.bak-*` y el detalle está en la sección de los mods
+github y git de más arriba.
 
 Lo que el script **no** instala, ni con `--force` ni con `--only`: el fondo Matrix
 (`backgrounds/matrix-rain.png`), los mods `mods/github` y `mods/git` del panel de GitHub, y los

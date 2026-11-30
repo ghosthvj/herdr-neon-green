@@ -10,6 +10,15 @@ personalization's own assets (`layouts/my-green.json`, the two
 overwriting hand-edited ones: only `--force` replaces a differing file, moving
 the previous copy into `<home>/mod-backups/` first.
 
+The GitHub panel is different: it is downloaded from alarboulletmarin/herdr-github
+and must stay where it sits (the layout binds `mod: "github"`, there is no
+`github-green` clone). A plain run -- or `--only github` -- re-applies the two local
+fixes to `mods/github/main.js` in place: upstream PR #6 for `follow()` (not merged)
+and the `github.`-prefixed localStorage keys. Each patch is applied, reported as
+already there, or -- when the file no longer matches either shape -- left alone
+with a warning, never a failed run. A missing file is an optional mod, reported
+as not installed.
+
     python refresh-mod-clones.py                 # use $HERDR_APP_HOME or ~/.config/herdr-app
     python refresh-mod-clones.py --home PATH     # explicit home
     python refresh-mod-clones.py --dry-run       # report only, write nothing
@@ -452,9 +461,38 @@ ASSET_GROUPS: dict[str, tuple[str, ...]] = {
 }
 ASSETS: tuple[str, ...] = tuple(rel for rels in ASSET_GROUPS.values() for rel in rels)
 
+# The GitHub panel is not cloned and not bundled: it is downloaded from
+# alarboulletmarin/herdr-github and must stay where it sits (the layout binds mod:
+# "github", there is no github-green). Instead, a plain run -- or `--only github` --
+# re-applies two small local fixes to `mods/github/main.js`, so they survive a fresh
+# download from upstream even if the PRs never merge. Each entry is
+# (patch name, search, replace, fix markers): the search is the upstream text to
+# replace, the markers are what counts as "the fix is already there" -- our replace,
+# or the wording upstream PR #6 uses if it is merged. A file that matches none of
+# the three shapes is not ours to guess: the run reports it, leaves the file alone
+# and keeps exit 0, because the mod is optional.
+GITHUB_REL = Path("mods/github/main.js")
+GITHUB_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    # Upstream returned before reading the remote whenever the space had a machine
+    # (`if (!cwd || on) return;`), so a terminal on WSL or any other machine always
+    # showed "No repository": `repoOf(cwd, on)` already passes `on` to exec, so the
+    # only thing to bail on is a missing cwd. alarboulletmarin/herdr-github#6.
+    ("follow (PR #6)",
+     "if (!cwd || on) return;",
+     "if (!cwd) return; // a space on a machine has a folder too: repoOf reads it through `on`",
+     ("if (!cwd) return;",)),
+    # The upstream `issues` mod (since retired) used the same `spaces`/`repos`
+    # localStorage keys with an incompatible {repo, on} value: the last one to write
+    # left the other with an empty panel. Prefixed keys never collide.
+    ('remembered("repos")',  'remembered("repos")',  'remembered("github.repos")',  ('remembered("github.repos")',)),
+    ('remembered("spaces")', 'remembered("spaces")', 'remembered("github.spaces")', ('remembered("github.spaces")',)),
+    ('keep("repos",',        'keep("repos",',        'keep("github.repos",',        ('keep("github.repos",',)),
+    ('keep("spaces",',       'keep("spaces",',       'keep("github.spaces",',       ('keep("github.spaces",',)),
+)
+
 # Bump on every change: a stale copy silently regenerates older clones, which is how
 # the rose and the sort modes disappeared once. Compare it in the header before trusting a run.
-VERSION = "1.18"
+VERSION = "1.19"
 BACKUP_DIR_NAME = "mod-backups"
 # `agents-green.bak-20261115-191951`, the shape an earlier version wrote into mods/.
 BACKUP_RE = re.compile(r"\.bak-\d{8}-\d{6}$")
@@ -526,6 +564,14 @@ def show_failure(name: str, message: str) -> None:
     print()
 
 
+def show_warning(name: str, message: str) -> None:
+    """Like a refusal, but in yellow and never one that counts against the exit code."""
+    print(f"  {bold(cyan(name))} {dim('->')} {yellow('warning')}")
+    for line in str(message).splitlines():
+        print(f"    {yellow(line)}")
+    print()
+
+
 class Refused(Exception):
     """A rule or file check failed; nothing matching is written."""
 
@@ -533,6 +579,8 @@ class Refused(Exception):
 def show_asset(r: dict) -> None:
     """One bundled file, as a small block: where it lands and what happened to it."""
     print(f"  {bold(cyan(r['asset']))}")
+    for name, status in r.get("patches", ()):
+        print(f"    {dim('patch')} {name.ljust(22)} {status}")
     print(f"    {dim('state')} {r['state']}")
 
 
@@ -1544,9 +1592,60 @@ def plan_asset(home: Path, relative: str, *, dry_run: bool, backup: bool, force:
     return result
 
 
+def plan_github(home: Path, *, dry_run: bool) -> dict:
+    """Decide, per patch, what `mods/github/main.js` needs. Writes nothing.
+
+    The same three outcomes `plan_asset` weighs, per patch: the upstream text is
+    there -> it is replaced; the fix is already there (ours, or upstream #6 merged)
+    -> up to date; neither -> the file was restructured and is not ours to guess, so
+    the whole file is left alone and the run reports a warning rather than failing.
+    A missing file is an optional mod, reported as not installed.
+    """
+    target = home / GITHUB_REL
+    result: dict = {"asset": str(GITHUB_REL), "patches": [], "warnings": ()}
+    if target.is_symlink():
+        raise Refused(f"{target} is a link; not deciding what it points at")
+    if not target.exists():
+        result.update(kind="absent", state="not installed (the panel is optional; nothing to do)")
+        return result
+    if not (target.is_file() and S_ISREG(target.stat().st_mode)):
+        raise Refused(f"{target} is not a regular file")
+    text = read_raw(target)
+    changed: list[str] = []
+    unknown: list[str] = []
+    for name, search, replace, markers in GITHUB_PATCHES:
+        if search in text:
+            text = text.replace(search, replace)
+            changed.append(name)
+            result["patches"].append((name, "would apply" if dry_run else "applied"))
+        elif any(marker in text for marker in markers):
+            result["patches"].append((name, "already there"))
+        else:
+            unknown.append(name)
+            result["patches"].append((name, "shape changed"))
+    result["warnings"] = tuple(
+        f"patch {name!r} no longer matches {GITHUB_REL} (upstream changed its shape); "
+        "the file is left alone and nothing was written"
+        for name in unknown)
+    if unknown:
+        result.update(kind="unknown", state="left as is (unknown shape; nothing written)")
+        return result
+    if not changed:
+        result.update(kind="same", state="up to date (nothing written)")
+        return result
+    ok, how = syntax_ok(text)
+    if not ok:
+        raise Refused(f"patched main.js does not parse ({how}); nothing was written")
+    result["data"] = text.encode("utf-8")
+    result.update(kind="patch",
+                  state="would patch · previous kept in " + BACKUP_DIR_NAME + "/"
+                  if dry_run else "patch · " + BACKUP_DIR_NAME + "/ keeps the previous copy")
+    return result
+
+
 def preflight_asset_backups(home: Path, plans: list[dict], *, backup: bool) -> None:
     """Same check the clones do, so a dry run already reports a broken backups directory."""
-    if not backup or not any(plan["kind"] == "replace" for plan in plans):
+    if not backup or not any(plan["kind"] in ("replace", "patch") for plan in plans):
         return
     backups = home / BACKUP_DIR_NAME
     if backups.is_symlink() or (backups.exists() and not backups.is_dir()):
@@ -1571,12 +1670,12 @@ def write_asset(target: Path, data: bytes) -> None:
 
 
 def install_assets(home: Path, plans: list, *, backup: bool) -> None:
-    """Apply the asset plans one file at a time; the first failure stops the run.
+    """Apply the asset (or github-patch) plans one file at a time; the first failure stops the run.
 
     Single files commit atomically, so a failed asset leaves the previous content
     (moved back from the backup) exactly as it was.
     """
-    pending = [plan for plan in plans if plan["kind"] != "same"]
+    pending = [plan for plan in plans if plan["kind"] not in ("same", "absent", "unknown")]
     if not pending:
         return
     backups = home / BACKUP_DIR_NAME
@@ -1586,7 +1685,7 @@ def install_assets(home: Path, plans: list, *, backup: bool) -> None:
         made_backups = False
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            if plan["kind"] == "replace" and backup:
+            if plan["kind"] in ("replace", "patch") and backup:
                 if not backups.exists():
                     backups.mkdir()
                     made_backups = True
@@ -1594,10 +1693,11 @@ def install_assets(home: Path, plans: list, *, backup: bool) -> None:
                 if saved.exists() or saved.is_symlink():
                     raise Refused(f"backup already exists: {saved}")
                 target.rename(saved)
-            write_asset(target, embedded_resource(plan["asset"]))
+            write_asset(target, plan.get("data") if "data" in plan else embedded_resource(plan["asset"]))
             if saved is not None:
-                plan["state"] = "replaced" if not backup \
-                    else f"replaced · previous kept as {saved.relative_to(home)}"
+                word = "replaced" if plan["kind"] == "replace" else "patched"
+                plan["state"] = word if not backup \
+                    else f"{word} · previous kept as {saved.relative_to(home)}"
                 try:
                     prune_backups(backups, Path(plan["asset"]).name, saved, kind="files")
                 except OSError as exc:
@@ -1681,13 +1781,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Re-clone and re-patch the Herdr sidebar mods, and install the bundled layout, themes and settings.")
     parser.add_argument("--home", default=home_default, help=f"Herdr app home (default: {home_default})")
     parser.add_argument("--dry-run", action="store_true", help="report what would change, write nothing")
-    parser.add_argument("--no-backup", action="store_true", help="do not keep the previous clone or asset")
+    parser.add_argument("--no-backup", action="store_true", help="do not keep the previous clone, asset or patched file")
     parser.add_argument("--force", action="store_true", help="replace the bundled assets that differ "
                         "(their previous file moves into mod-backups/ first; hand edits are never "
                         "overwritten without it)")
     parser.add_argument("--no-color", action="store_true", help="plain text (also honours NO_COLOR and pipes)")
-    parser.add_argument("--only", action="append", choices=sorted({*RULES, *CANONICAL_MODS, *ASSET_GROUPS}),
-                        help="refresh just this mod, or install one asset group: layout, themes, settings (repeatable)")
+    parser.add_argument("--only", action="append", choices=sorted({*RULES, *CANONICAL_MODS, *ASSET_GROUPS, "github"}),
+                        help="refresh just this mod or asset group (layout, themes, settings); "
+                        "github re-applies the two patches to the downloaded panel (repeatable)")
     args = parser.parse_args()
 
     global COLOR
@@ -1707,8 +1808,9 @@ def main() -> int:
         print(field("mode", yellow("dry run \u2014 nothing will be written")))
     print()
 
-    names = list(dict.fromkeys([*RULES, *CANONICAL_MODS, *ASSET_GROUPS] if not args.only else args.only))
-    mod_names = [name for name in names if name not in ASSET_GROUPS]
+    names = list(dict.fromkeys([*RULES, *CANONICAL_MODS, *ASSET_GROUPS, "github"] if not args.only else args.only))
+    mod_names = [name for name in names if name not in ASSET_GROUPS and name != "github"]
+    want_github = "github" in names
     asset_rels = list(dict.fromkeys(rel for group in names if group in ASSET_GROUPS
                                     for rel in ASSET_GROUPS[group]))
     plans: list = []
@@ -1728,6 +1830,17 @@ def main() -> int:
                 install_plans(home, plans, backup=not args.no_backup)
         except (Refused, OSError) as exc:
             failures.append(("transaction", str(exc)))
+
+    github_plans: list = []
+    if want_github:
+        try:
+            github_plans.append(plan_github(home, dry_run=args.dry_run))
+            if not failures and not args.dry_run:
+                preflight_asset_backups(home, github_plans, backup=not args.no_backup)
+                install_assets(home, github_plans, backup=not args.no_backup)
+        except (Refused, OSError) as exc:
+            failures.append((str(GITHUB_REL), str(exc)))
+    github_warnings = [(str(GITHUB_REL), w) for plan in github_plans for w in plan.get("warnings", ())]
 
     asset_plans: list = []
     asset_failures: list[tuple[str, str]] = []
@@ -1756,10 +1869,14 @@ def main() -> int:
 
     for r in results:
         show_mod(r)
+    for r in github_plans:
+        show_asset(r)
     for r in asset_plans:
         show_asset(r)
     for name, message in failures + asset_failures:
         show_failure(name, message)
+    for name, message in github_warnings:
+        show_warning(name, message)
 
     layout_installed = any(plan["asset"] == ASSET_GROUPS["layout"][0] and plan["kind"] == "create"
                            for plan in asset_plans)
@@ -1786,6 +1903,14 @@ def main() -> int:
                 f"up to date {asset_kinds.count('same')} · " \
                 f"{red('not replaced ' + str(len(asset_failures))) if asset_failures else dim('not replaced 0')}"
         print(f"    {(red if asset_failures else cyan)('assets'.ljust(15))} {str(len(asset_rels)).ljust(2)} {label}")
+    if github_plans:
+        kind = github_plans[0]["kind"]
+        word = {"patch": "patched" if not args.dry_run else "would patch",
+                "same": "up to date", "absent": "not installed",
+                "unknown": "left as is"}[kind]
+        mark = yellow if kind in ("unknown",) else cyan
+        print(f"    {mark('github'.ljust(15))} {word.ljust(15)} {len(github_plans[0]['patches'])} patches · "
+              f"{len(github_warnings)} warning(s)")
     print()
     print(f"  {dim('next')} herdr-app check <home>/mods/<name>{CLONE_SUFFIX} {dim(chr(183))} Herdr hot-reloads mods, no restart")
     return 1 if failures or asset_failures else 0

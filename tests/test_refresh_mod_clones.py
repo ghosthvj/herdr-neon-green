@@ -397,6 +397,162 @@ class RefreshAssets(unittest.TestCase):
         self.assertFalse((self.home / 'layouts/my-green.json').exists())
 
 
+class RefreshGithubPatches(unittest.TestCase):
+    """The external mods/github/main.js gets the two local fixes in place, idempotently."""
+
+    upstream = (
+        'const remembered = (key) => key;\n'
+        'const keep = (key, value) => {};\n'
+        'const repoOf = (cwd, on) => [cwd, on];\n'
+        'function follow(space) {\n'
+        '  const cwd = space.folder;\n'
+        '  const on = space.machine;\n'
+        '  if (!cwd || on) return;\n'
+        '  const repos = remembered("repos");\n'
+        '  keep("repos", repos);\n'
+        '  const spaces = remembered("spaces");\n'
+        '  keep("spaces", spaces);\n'
+        '  return repoOf(cwd, on);\n'
+        '}\n'
+    ).encode('utf-8')
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.mods = self.home / 'mods'
+        self.mods.mkdir()
+        self.rules = {'tabs': [('const old = 1;', 'const updated = 1;', 1)]}
+        for name in self.rules:
+            (self.mods / name).mkdir()
+            (self.mods / name / 'main.js').write_bytes(b'const old = 1;\r\n')
+        self.put('installed.json', b'{"preserve":true}\n')
+
+    def put(self, relative, data):
+        file = self.home / relative
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(data)
+        return file
+
+    def snapshot(self):
+        return {str(p.relative_to(self.home)): p.read_bytes() if p.is_file() else None
+                for p in self.home.rglob('*')}
+
+    def call(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(refresh, 'RULES', self.rules), patch.object(refresh, 'SIZE_MODS', set()), \
+             patch.object(refresh, 'EXTRA_FILES', {}), patch.object(refresh, 'CANONICAL_MODS', set()), \
+             patch.object(sys, 'argv', ['refresh', '--home', str(self.home), '--no-color', *args]), \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = refresh.main()
+        return code, out.getvalue(), err.getvalue()
+
+    def backup_names(self):
+        return sorted(p.name for p in (self.home / 'mod-backups').iterdir()) if (self.home / 'mod-backups').exists() else []
+
+    def test_a_fresh_upstream_copy_is_patched_in_place_and_backed_up(self):
+        main = self.put('mods/github/main.js', self.upstream)
+        code, out, err = self.call('--only', 'github')
+        self.assertEqual((code, err), (0, ''), out)
+        patched = main.read_bytes()
+        self.assertNotIn(b'if (!cwd || on) return;', patched)
+        self.assertIn(b'repoOf reads it through `on`', patched)
+        self.assertNotIn(b'remembered("repos")', patched)
+        self.assertIn(b'remembered("github.repos")', patched)
+        self.assertNotIn(b'remembered("spaces")', patched)
+        self.assertIn(b'remembered("github.spaces")', patched)
+        self.assertNotIn(b'keep("repos",', patched)
+        self.assertIn(b'keep("github.repos",', patched)
+        self.assertNotIn(b'keep("spaces",', patched)
+        self.assertIn(b'keep("github.spaces",', patched)
+        self.assertIn('patched', out)
+        self.assertIn('previous kept as mod-backups/', out.replace('\\', '/'))
+        self.assertIn('mods/github/main.js', out)
+        backups = self.backup_names()
+        self.assertIn('main.js.bak-', backups[0])
+        self.assertEqual((self.home / 'mod-backups' / backups[0]).read_bytes(), self.upstream)
+
+    def test_a_second_run_reports_up_to_date_and_writes_nothing(self):
+        main = self.put('mods/github/main.js', self.upstream)
+        self.assertEqual(self.call('--only', 'github')[0], 0)
+        inode = main.stat().st_ino
+        before = self.snapshot()
+        code, out, err = self.call('--only', 'github')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('up to date', out)
+        self.assertNotIn('patched\n', out)
+        self.assertEqual(main.stat().st_ino, inode)
+        self.assertEqual(len(self.backup_names()), 1)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_an_upstream_pr6_merge_fixes_follow_but_the_keys_still_get_patched(self):
+        # PR #6 lands with its own wording: no `|| on`, no local comment. That fixes
+        # `follow()` for good, so its patch is reported as already there while the four
+        # localStorage keys (a separate upstream change) still get applied.
+        fixed = self.upstream.replace(b'if (!cwd || on) return;', b'if (!cwd) return;')
+        main = self.put('mods/github/main.js', fixed)
+        code, out, err = self.call('--only', 'github')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('patch follow (PR #6)', out)
+        self.assertIn('follow (PR #6)         already there', out)
+        self.assertNotIn(b'remembered("repos")', main.read_bytes())
+        self.assertTrue([n for n in self.backup_names() if n.startswith('main.js.bak-')])
+
+    def test_an_unrecognised_shape_warns_without_writing_or_failing_the_run(self):
+        # The panel was restructured upstream: none of the patch shapes match any more.
+        left = self.upstream.replace(b'if (!cwd || on) return;', b'if (!cwd) { return false; }') \
+            .replace(b'remembered("repos")', b'vault("repos")') \
+            .replace(b'remembered("spaces")', b'vault("spaces")') \
+            .replace(b'keep("repos",', b'store("repos",') \
+            .replace(b'keep("spaces",', b'store("spaces",')
+        main = self.put('mods/github/main.js', left)
+        before = self.snapshot()
+        code, out, err = self.call('--only', 'github')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('warning', out)
+        self.assertIn('left as is', out)
+        self.assertIn('follow (PR #6)', out)
+        self.assertIn('remembered("spaces")', out)
+        self.assertEqual(main.read_bytes(), left)
+        self.assertEqual(self.backup_names(), [])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_mod_not_installed_is_reported_and_keeps_exit_0(self):
+        before = self.snapshot()
+        code, out, err = self.call('--only', 'github')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('not installed', out)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_dry_run_reports_every_decision_and_writes_nothing(self):
+        main = self.put('mods/github/main.js', self.upstream)
+        before = self.snapshot()
+        code, out, err = self.call('--only', 'github', '--dry-run')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('mods/github/main.js', out)
+        self.assertIn('would patch', out)
+        self.assertIn('follow (PR #6)', out)
+        self.assertEqual(main.read_bytes(), self.upstream)
+        self.assertEqual(self.backup_names(), [])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_only_github_leaves_the_clones_alone(self):
+        self.put('mods/tabs-green/main.js', b'const updated = 1;\r\n')
+        self.put('mods/github/main.js', self.upstream)
+        code, out, err = self.call('--only', 'github')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertEqual((self.home / 'mods/tabs-green/main.js').read_bytes(), b'const updated = 1;\r\n')
+        self.assertEqual(list((self.home / 'mod-backups').glob('main.js.bak-*'))[-1].parent.name, 'mod-backups')
+        self.assertTrue(all('.bak-' in n for n in self.backup_names()))
+
+    def test_a_plain_run_includes_the_github_file(self):
+        self.put('mods/github/main.js', self.upstream)
+        code, out, err = self.call()
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('mods/github/main.js', out)
+        self.assertIn('remembered("github.repos")', (self.home / 'mods/github/main.js').read_bytes().decode('utf-8'))
+
+
 class RefreshInstallRecheck(unittest.TestCase):
     """Herdr writes into its mods while this runs; the pre-install re-check compares bytes only."""
 

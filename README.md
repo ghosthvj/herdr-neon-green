@@ -40,11 +40,35 @@ El panel viene de [`alarboulletmarin/herdr-github`](https://github.com/alarboull
 git clone https://github.com/alarboulletmarin/herdr-github.git
 ```
 
-Copia `mods/github/` y `mods/git/` de ese repositorio dentro de `mods/` del directorio de Herdr y aplicá los dos parches locales que describe la [guía técnica](docs/guia-tecnica.md#los-mods-github-y-git-terceros-con-un-parche-de-claves). Sin el segundo, el panel no sigue el repo del terminal cuando el space corre en una máquina; sin el primero, se pisan las claves de `localStorage` con el panel de Issues, si lo tenés instalado.
+Copia `mods/github/` y `mods/git/` de ese repositorio dentro de `mods/` del directorio de Herdr.
+Nada que parchear a mano: al correr `refresh-mod-clones.py` —en la corrida normal, o cuando quieras
+con `--only github`— se le aplican los dos parches locales sobre `mods/github/main.js`, que describe
+en detalle la [guía técnica](docs/guia-tecnica.md#los-mods-github-y-git-terceros-con-un-parche-de-claves):
+
+- **El parche de `follow()`**: el upstream devolvía antes de leer el remoto cuando el space tenía
+  máquina (`if (!cwd || on) return`), así que un terminal en WSL u otra máquina quedaba siempre en
+  "No repository". Está reportado upstream en
+  [alarboulletmarin/herdr-github#6](https://github.com/alarboulletmarin/herdr-github/pull/6), todavía
+  sin fusionar.
+- **El parche de claves**: el panel lee y escribe sus spaces y repos en `github.spaces` y `github.repos`
+  en lugar de `spaces` y `repos`, para no pisar las claves de `localStorage` de otro panel (el de
+  Issues, hoy retirado, usaba las mismas).
 
 En ese panel hay issues, **pull requests** (draft, review y checks), **CI** con re-ejecución de workflows, milestones, projects y un board de stages. Su diálogo de cambios abre `mods/git`, que no tiene botón propio: se llega solo desde el panel. La pestaña Changes sigue siendo `better-changes`.
 
 Necesita [GitHub CLI](https://cli.github.com/) con `gh auth login`. Los projects además piden el scope `read:project`.
+
+Sobre el parcheo, tres casos, y el refresco los distingue:
+
+- Si el parche ya está aplicado —por una pasada anterior, o porque upstream fusiona #6— lo reporta
+  como ya presente y no escribe nada.
+- Si `mods/github/main.js` no está, el mod es opcional: lo reporta como no instalado y sigue con
+  código 0.
+- Si el upstream cambió la forma del código, avisa con el nombre del parche y deja el archivo como
+  está, sin fallar la corrida.
+
+Al escribir guarda la copia previa en `mod-backups/` con la misma convención que los demás archivos
+(respeta `--no-backup` y `--dry-run`), y el resultado se verifica con `node --check`.
 
 ## Refrescar las personalizaciones
 
@@ -55,7 +79,7 @@ python3 refresh-mod-clones.py --dry-run
 python3 refresh-mod-clones.py
 ```
 
-El primer comando muestra qué cambiaría; el segundo aplica los cambios a los mods `-green`. Además, en una instalación limpia deja el layout, los dos temas y `settings.json` en su sitio: si el archivo no existe lo escribe y lo reporta como _creado_, si ya coincide con el que trae el script no lo toca, y si difiere (típicamente porque lo editaste a mano) lo reporta y no lo reemplaza. Sólo `--force` sustituye esos archivos que difieren, y primero mueve el anterior a `mod-backups/` para que nada se pierda. Con `--only layout`, `--only themes` o `--only settings` instalas solamente uno de esos grupos; con los nombres de los mods (`--only agents`, `--only tabs`, …) se refrescan los clones de siempre. Si tu configuración de Herdr está en otra ruta, añade `--home "RUTA_A_HERDR"` a ambos comandos. En Windows, usa `py -3` en lugar de `python3` si tienes el lanzador de Python.
+El primer comando muestra qué cambiaría; el segundo aplica los cambios a los mods `-green`. Además, en una instalación limpia deja el layout, los dos temas y `settings.json` en su sitio: si el archivo no existe lo escribe y lo reporta como _creado_, si ya coincide con el que trae el script no lo toca, y si difiere (típicamente porque lo editaste a mano) lo reporta y no lo reemplaza. Sólo `--force` sustituye esos archivos que difieren, y primero mueve el anterior a `mod-backups/` para que nada se pierda. Con `--only layout`, `--only themes` o `--only settings` instalas solamente uno de esos grupos; con los nombres de los mods (`--only agents`, `--only tabs`, …) se refrescan los clones de siempre; con `--only github` se re-aplican los dos parches del panel externo sin tocar nada más. Si tu configuración de Herdr está en otra ruta, añade `--home "RUTA_A_HERDR"` a ambos comandos. En Windows, usa `py -3` en lugar de `python3` si tienes el lanzador de Python.
 
 ### Desde WSL si Herdr está instalado en Windows
 
@@ -66,7 +90,7 @@ python3 refresh-mod-clones.py --home "/mnt/c/Users/<USER_NAME>/.config/herdr-app
 python3 refresh-mod-clones.py --home "/mnt/c/Users/<USER_NAME>/.config/herdr-app"
 ```
 
-Lo que el refresco **no** instala: el fondo Matrix (`backgrounds/matrix-rain.png`), los mods `mods/github` y `mods/git` del panel de GitHub, y los mods externos `better-files` y `better-changes` siguen copiados o descargados a mano, como en los pasos de arriba. Ni `--force` ni `--only` los toca.
+Lo que el refresco **no** instala (siguen copiados o descargados a mano, como en los pasos de arriba): el fondo Matrix (`backgrounds/matrix-rain.png`), los mods `mods/github` y `mods/git` del panel de GitHub, y los mods externos `better-files` y `better-changes`. Eso sí, la corrida normal —o `--only github`— re-aplica los dos parches locales sobre `mods/github/main.js` cuando ese mod está instalado (ver arriba); `mods/git` y los demás quedan intactos.
 
 ## Aplicar el tema de Gentle Shell
 
