@@ -407,6 +407,14 @@ RULES: dict[str, list[tuple[str, str, int]]] = {
     ],
     "workspace-chrome": [
         (".bg(t.chrome)", ".bg(t.surface)", ANY),
+        # The brand row is the ghosthvj wordmark itself, not the shipped icon plus "Herdr".
+        # `image()` keeps the artwork's own mint and neon green; `svg()` would mask it to
+        # one tinted color. 177x41 is the biggest that keeps the 4.31:1 art round inside the
+        # 46px brand row while leaving the search and rail buttons their room.
+        ('h_flex().flex_1().gap(8).items_center().child(image("frame/welcome/herdr.png").size(20).rounded(5))'
+         '.child(div().font_semibold().text_color(t.foreground).child("Herdr"))',
+         'h_flex().flex_1().items_center().child(image("mods/workspace-chrome-green/ghosthvj.svg").w(177).h(41))',
+         1),
     ],
 }
 
@@ -427,6 +435,48 @@ EXTRA_FILES: dict[str, dict[str, str]] = {
             '  <path d="M12 13.3V21"/>\n'
             '  <path d="M12 16.9c-1.7 0-2.9-1-3.4-2.4"/>\n'
             '  <path d="M12 18.9c1.7 0 2.9-1 3.4-2.4"/>\n'
+            '</svg>\n'
+        )
+    },
+    # The ghosthvj wordmark (mint + neon green) that replaces the shipped brand row.
+    "workspace-chrome": {
+        "ghosthvj.svg": (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="159.38" height="36.99" viewBox="-190.88 -1802.24 '
+            '10200.52 2367.12">\n'
+            '  <g fill="#D7FFE8"><path transform="translate(0 0)" d="M934 -190 Q860 -92 771 -46 Q682 0 565 0 '
+            'Q360 0 226 -161.5 Q92 -323 92 -573 Q92 -824 226 -984.5 Q360 -1145 565 -1145 Q682 -1145 771 -1099 '
+            'Q860 -1053 934 -954 L934 -1120 L1294 -1120 L1294 -113 Q1294 157 1123.5 299.5 Q953 442 629 442 '
+            'Q524 442 426 426 Q328 410 229 377 L229 98 Q323 152 413 178.5 Q503 205 594 205 Q770 205 852 128 '
+            'Q934 51 934 -113 L934 -190 Z M698 -887 Q587 -887 525 -805 Q463 -723 463 -573 Q463 -419 523 '
+            '-339.5 Q583 -260 698 -260 Q810 -260 872 -342 Q934 -424 934 -573 Q934 -723 872 -805 Q810 -887 698 '
+            '-887 Z"/></g>\n'
+            '  <g fill="#D7FFE8"><path transform="translate(1425.04 0)" d="M1298 -682 L1298 0 L938 0 L938 '
+            '-111 L938 -520 Q938 -667 931.5 -722 Q925 -777 909 -803 Q888 -838 852 -857.5 Q816 -877 770 -877 '
+            'Q658 -877 594 -790.5 Q530 -704 530 -551 L530 0 L172 0 L172 -1556 L530 -1556 L530 -956 Q611 -1054 '
+            '702 -1100.5 Q793 -1147 903 -1147 Q1097 -1147 1197.5 -1028 Q1298 -909 1298 -682 Z"/></g>\n'
+            '  <g transform="translate(2539.76 -1979.73) scale(21.455238)"><path fill="#39FF14" '
+            'fill-rule="evenodd" d="M18 84 L18 50 A32 32 0 0 1 82 50 L82 84 Q71.3 95 60.7 84 Q50 95 39.3 84 '
+            'Q28.7 95 18 84 Z M32 46 H42 V58 H32 Z M58 46 H68 V58 H58 Z"/></g>\n'
+            '  <g fill="#D7FFE8"><path transform="translate(4398.56 0)" d="M1047 -1085 L1047 -813 Q932 -861 '
+            '825 -885 Q718 -909 623 -909 Q521 -909 471.5 -883.5 Q422 -858 422 -805 Q422 -762 459.5 -739 Q497 '
+            '-716 594 -705 L657 -696 Q932 -661 1027 -581 Q1122 -501 1122 -330 Q1122 -151 990 -61 Q858 29 596 '
+            '29 Q485 29 366.5 11.5 Q248 -6 123 -41 L123 -313 Q230 -261 342.5 -235 Q455 -209 571 -209 Q676 '
+            '-209 729 -238 Q782 -267 782 -324 Q782 -372 745.5 -395.5 Q709 -419 600 -432 L537 -440 Q298 -470 '
+            '202 -551 Q106 -632 106 -797 Q106 -975 228 -1061 Q350 -1147 602 -1147 Q701 -1147 810 -1132 Q919 '
+            '-1117 1047 -1085 Z"/></g>\n'
+            '  <g fill="#D7FFE8"><path transform="translate(5576.6 0)" d="M563 -1438 L563 -1120 L932 -1120 '
+            'L932 -864 L563 -864 L563 -389 Q563 -311 594 -283.5 Q625 -256 717 -256 L901 -256 L901 0 L594 0 '
+            'Q382 0 293.5 -88.5 Q205 -177 205 -389 L205 -864 L27 -864 L27 -1120 L205 -1120 L205 -1438 L563 '
+            '-1438 Z"/></g>\n'
+            '  <g fill="#39FF14"><path transform="translate(6514.64 0)" d="M1298 -682 L1298 0 L938 0 L938 '
+            '-111 L938 -520 Q938 -667 931.5 -722 Q925 -777 909 -803 Q888 -838 852 -857.5 Q816 -877 770 -877 '
+            'Q658 -877 594 -790.5 Q530 -704 530 -551 L530 0 L172 0 L172 -1556 L530 -1556 L530 -956 Q611 -1054 '
+            '702 -1100.5 Q793 -1147 903 -1147 Q1097 -1147 1197.5 -1028 Q1298 -909 1298 -682 Z"/></g>\n'
+            '  <g fill="#39FF14"><path transform="translate(7931.68 0)" d="M31 -1120 L389 -1120 L668 -346 '
+            'L946 -1120 L1305 -1120 L864 0 L471 0 L31 -1120 Z"/></g>\n'
+            '  <g fill="#39FF14"><path transform="translate(9225.72 0)" d="M172 -1120 L530 -1120 L530 -20 '
+            'Q530 205 422 323.5 Q314 442 109 442 L-68 442 L-68 207 L-6 207 Q96 207 134 161 Q172 115 172 -20 '
+            'L172 -1120 Z M172 -1556 L530 -1556 L530 -1264 L172 -1264 L172 -1556 Z"/></g>\n'
             '</svg>\n'
         )
     },

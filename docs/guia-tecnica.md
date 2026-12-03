@@ -39,7 +39,7 @@ de configuración.
 | `layouts/my-green.json` | Layout propio clonado de `main`: marco de pane con foco de 2 px y el panel de agents apuntando al mod clonado | Opcional — ver abajo |
 | `mods/agents-green/` | Clon del mod `agents`: fondo en `surface`, fila enfocada en `raised`, la rosa de gentle-shell, un tercer modo de orden, `Zones`, y el sondeo de subagentes de Gentle Shell (`activity-probe.js`) | Opcional — requiere el layout |
 | `mods/spaces-green/` | Clon del mod `spaces`: fondo en `surface` y cada space como **tarjeta** de tres líneas — chip de color, rama con `↑/↓` y el agente que lo trabaja—, con borde de estado a la izquierda y separadores de máquina en versalitas. Activo en `raised` | Opcional — requiere el layout |
-| `mods/workspace-chrome-green/` | Clon del mod `workspace-chrome`: brand (logo) y footer (Settings / Add machine) en `surface` | Opcional — requiere el layout |
+| `mods/workspace-chrome-green/` | Clon del mod `workspace-chrome`: brand (el logo de **ghosthvj**) y footer (Settings / Add machine) en `surface` | Opcional — requiere el layout |
 | — (no incluidos) | Mods de terceros [better-files](https://github.com/munza/herdr-mods/tree/main/better-files) y [better-changes](https://github.com/munza/herdr-mods/tree/main/better-changes) (Apache-2.0): árbol de archivos y panel Git. No se copian acá, se instalan desde su repo | Opcional — requiere el layout, ver abajo |
 | `mods/tabs-green/` | Clon del mod `tabs`: agrega el botón **GitHub** después de `Changes` y antes de los controles de ventana, reusando el ícono del mod upstream | Opcional — requiere el layout |
 
@@ -88,6 +88,54 @@ también `rowHeight` en `spaces-green/main.js`.
 Las tallas de la tarjeta se escriben en la regla con los valores **pre-bump**: la tarjeta pide 11.5/12/14/9
 en el clon, así que la regla dice 10/10.5/14/9. `text_size(14)` y `text_size(9)` no están en `SIZE_MAP` y
 quedan como se escriben; `10` → 11.5 y `10.5` → 12 sí se mueven.
+
+### El brand del sidebar: el logo de ghosthvj
+
+El header del sidebar traía el ícono cuadrado de Herdr y la palabra `Herdr`. Ahora trae el wordmark de
+**ghosthvj** —`ghost` en menta `#D7FFE8`, el fantasma y `hvj` en verde neón `#39FF14`— que ya incluye el
+nombre, así que el texto se fue: una sola pieza en lugar de ícono + palabra.
+
+```js
+// mods/workspace-chrome-green/main.js:50
+.child(image("mods/workspace-chrome-green/ghosthvj.svg").w(177).h(41))
+```
+
+Tres decisiones que no son obvias:
+
+- **`image()`, no `svg()`.** En gpui-kit, `svg()` es una máscara que se tiñe con `text_color`: un solo
+  color. `image()` conserva los colores del archivo, y además acepta SVG. Por eso el wordmark va con
+  `image()` y sin `text_color` (si le ponés uno, lo tiñe entero).
+- **SVG, no el PNG `logo-800.png`.** El mismo arte en vector: se ve igual a cualquier DPI y, sobre todo,
+  el archivo del clon puede ser **texto**, que es lo único que `EXTRA_FILES` sabe escribir en cada
+  refresh. Un PNG en `mods/workspace-chrome-green/` haría que `refresh-mod-clones.py` se **niegue** a
+  reescribir el clon: `the existing clone has files this run would drop`.
+- **177×41.** El arte es 4.31:1 (10200.52 × 2367.12 de `viewBox`), y `w`/`h` se escriben explícitos
+  porque el renderer **no** respeta la proporción: estira al rectángulo que le des. Por eso el ancho es
+  `alto × 4.31`; cualquier otro par deforma el wordmark (160×50, por ejemplo, lo comprime 26% a lo ancho y
+  las letras quedan altas y angostas).
+
+  De dónde sale el techo, con la fila de `brand` a **46 px** (`layouts/my-green.json`) y un sidebar de 268:
+
+  | Límite | Cuenta | Techo |
+  |---|---|---|
+  | alto | fila de 46 px menos aire | ~42 |
+  | ancho (Windows/Linux) | 268 − 14 `pl` − 10 `pr` − 26 − 26 botones − 2 gaps de 4 | 184 → alto 42 |
+  | ancho (macOS) | ídem pero `pl(76)` por los semáforos | 122 → alto 28 |
+
+  177×41 (ratio 4.32, 0.2% del original) deja 7 px de aire horizontal y 2.5 px arriba y abajo. Más grande
+  que eso no es cuestión de px: pide sacar los botones de búsqueda y de riel de la fila, o ensanchar el
+  sidebar. En el riel (sidebar < 160 px) la fila no se dibuja: la maneja `narrow()`.
+
+Las dos piezas viven en dos lugares y tienen que coincidir:
+
+| Qué | Dónde |
+|---|---|
+| El arte | `mods/workspace-chrome-green/ghosthvj.svg` y el bloque `EXTRA_FILES["workspace-chrome"]` |
+| La sustitución | la regla `h_flex().flex_1().gap(8)…child("Herdr")` en `RULES["workspace-chrome"]` |
+
+El refresh reescribe `main.js` desde upstream + reglas, así que editar el clon a mano **no alcanza**: la
+regla es lo que hace que el logo sobreviva. Para volver al brand original, borrá la regla y el `EXTRA_FILES`
+y dejá que el refresh repinte la línea de upstream.
 
 ### El fondo Matrix detrás de la terminal
 
