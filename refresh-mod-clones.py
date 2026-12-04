@@ -160,6 +160,128 @@ SPACES_CARD = r"""  // A space as a card: its colour, where it stands in git, an
   }
 """.splitlines()
 
+# The status bar's own clock, load segment and inline probe, inserted as whole methods so
+# the rules that add them stay one line of `find`: upstream's render() is left in place and
+# only gains two children. The clock lines are merged into the class-anchor rule at patch
+# time by with_status_clock, because the probe's source comes from the embedded bundle,
+# which is defined later in this module than RULES: a rule text built at import time would
+# raise NameError. Both helpers run only when patch_base runs, never at import time.
+def status_clock() -> list[str]:
+    """The clock constants plus the probe's source, as one long JS string (PROBE).
+
+    Built at patch time, never at import: EMBEDDED_RESOURCES is defined later in
+    this module than RULES, so running it from a rule table would raise NameError.
+    `json.dumps` turns the source into a double-quoted, ASCII-safe single line.
+    """
+    source = embedded_resource("mods/workspace-status-green/metrics.py").decode("utf-8")
+    return [
+        "// How often the host is asked for its load. Every tick redraws the whole window,",
+        "// so it stays slower than the figure is worth: the bar is a glance, not a graph.",
+        "const TICK = 5000;",
+        "// A figure at or above this is high and takes the warning colour, as Ovis counts it.",
+        "const HIGH = 85;",
+        "// The probe's source, carried inside the mod: a space on another machine runs it",
+        "// there through exec's `on`, so nothing has to be installed on that machine.",
+        f"const PROBE = {json.dumps(source)};",
+        "// A hairline between the bar's groups, as the rest of the chrome separates them.",
+        "const divider = (t) => div().w(1).h(12).flex_none().bg(t.border);",
+        "// Inside a group the gap is tight; the dividers do the separating.",
+        "const GAP = 8;",
+        "",
+    ]
+
+
+def with_status_clock(name: str, rules: list[tuple]) -> list[tuple]:
+    """Merge the clock constants and the probe into the class-anchor rule (patch time only)."""
+    if name != "workspace-status":
+        return rules
+    merged = []
+    for search, replace, expected in rules:
+        if isinstance(search, list) and search and "WorkspaceStatus extends View" in search[0]:
+            replace = [*status_clock(), *replace]
+        merged.append((search, replace, expected))
+    return merged
+
+STATUS_METHODS = """  init(_props, cx) {
+    // The last reading survives the redraw, so only the timer pays for a new one.
+    this.load = shared("status.load") ?? null;
+    this.refresh(cx);
+    cx.timer.every(TICK, cx => this.refresh(cx));
+  }
+
+  // CPU, memory and disk come from a process: a mod sees no filesystem of its own
+  // and the core has no stats command. The probe's source rides inside the mod as
+  // PROBE, so a space on another machine measures its own host: exec's `on` sends
+  // the run there under the interpreter that machine actually has — `python3` on
+  // Linux, `python` where only that name exists, whichever answered last time first.
+  async refresh(cx) {
+    if (this.busy) return;
+    const space = spaces().find(s => s.active);
+    this.busy = true;
+    try {
+      const options = { timeout: 8000 };
+      if (space?.machine) options.on = space.machine;
+      // The interpreter is the space's machine's, not the app's window: the name that
+      // worked last time first (shared("status.python")), then the neutral order.
+      // Deduplicated, so a cached name that fails is not tried again from the fallback.
+      const cached = shared("status.python");
+      const names = [cached, "python3", "python"].filter((name, i, all) => name && all.indexOf(name) === i);
+      for (const python of names) {
+        const r = await exec(python, ["-c", PROBE, space?.folder ?? ""], options).catch(() => null);
+        if (!r || r.code !== 0) continue;
+        let load;
+        try {
+          load = JSON.parse(r.stdout);
+        } catch {
+          continue;
+        }
+        // Cache the name that worked, direct for the next tick.
+        if (python !== cached) setShared("status.python", python);
+        // Every write re-renders all the mods: identical figures cost nothing.
+        if (["cpu", "mem", "disk"].every(k => load[k] === (this.load ?? {})[k])) return;
+        this.load = load;
+        setShared("status.load", load);
+        cx.notify();
+        return;
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  // `~` under home: the bar is one line, not a filesystem browser. The separator matters:
+  // `/home/ana-2` is not under `/home/ana`.
+  short(space) {
+    const folder = space?.folder;
+    if (!folder) return "";
+    const base = home();
+    if (!base) return folder;
+    return folder === base ? "~" : folder.startsWith(`${base}/`) ? `~${folder.slice(base.length)}` : folder;
+  }
+
+  // A figure the probe could not take is left out, and a reading without a single one is
+  // not a group: the bar drops it with its divider instead of drawing an empty slot.
+  hasFigures() {
+    const load = this.load ?? {};
+    return ["cpu", "mem", "disk"].some(k => typeof load[k] === "number");
+  }
+
+  // "CPU 12% · Memory 34% · Disk 51%", a high figure in the warning colour.
+  figures(t) {
+    const load = this.load ?? {};
+    const shown = [["CPU", load.cpu], ["Memory", load.mem], ["Disk", load.disk]]
+      .filter(([, value]) => typeof value === "number");
+    if (!shown.length) return null;
+    const row = h_flex().id("status-load").gap(6).items_center();
+    return shown.reduce((acc, [name, value], i) => acc
+      .when(i > 0, el => el.child(div().text_color(t.dim).child("·")))
+      .child(h_flex().gap(4).items_center()
+        .child(div().child(name))
+        .child(div().text_color(value >= HIGH ? t.blocked : t.muted).child(`${Math.round(value)}%`))), row);
+  }
+
+""".splitlines()
+
 # A pure colour remap replaces every occurrence and refuses only when it disappears.
 ANY = "any"
 
@@ -416,6 +538,42 @@ RULES: dict[str, list[tuple[str, str, int]]] = {
          'h_flex().flex_1().items_center().child(image("mods/workspace-chrome-green/ghosthvj.svg").w(177).h(41))',
          1),
     ],
+    # The bottom bar: where the open pane is, its branch, the agents and, on the right, this
+    # computer's load. Ovis draws the same line (CPU · Memory · Disk); Herdr has no stats
+    # command, so the figures come from the clone's own probe, passed to `exec` as inline
+    # source (PROBE) and run on the machine the space lives on (`exec`'s `on`); the bar shows
+    # only the figures the probe could take.
+    "workspace-status": [
+        (".bg(t.chrome)", ".bg(t.surface)", 1),
+        ('import { spaces, agents, theme, run, window, keys } from "herdr";',
+         'import { spaces, agents, theme, run, window, keys, exec, home, shared, setShared } from "herdr";', 1),
+        (["export default class WorkspaceStatus extends View {"],
+         ["export default class WorkspaceStatusGreen extends View {"], 1),
+        (["  render() {"], [*STATUS_METHODS, "  render() {"], 1),
+        (['    const needs = list.filter(a => a.status === "blocked").length;'],
+         ['    const needs = list.filter(a => a.status === "blocked").length;',
+          '    const where = this.short(space);'], 1),
+        # The bar is read as groups: machine | load | branch + agents | folder, a hairline
+        # between them and a tight gap inside. Every anchor is ASCII and none touches the
+        # agents line, whose wording moved in an installed mod and broke a rule that spelled it.
+        # The chain gap is the room between groups: the divider sits in it, so each group
+        # gets `gap` on both sides of a 1 px line. Inside a group GAP keeps the pair tight.
+        ('px(14).gap(16)', 'px(14).gap(20)', 1),
+        (['      .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))'],
+         ['      .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))',
+          '      .when(this.hasFigures(), el => el.child(divider(t)).child(this.figures(t)))',
+          '      .child(divider(t))'], 1),
+        # The group opens on the branch line and closes before the spacer: the agents block
+        # rides inside untouched, so a base whose agents wording differs still patches.
+        (['      .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))'],
+         ['      .child(h_flex().gap(GAP).items_center()',
+          '        .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))'], 1),
+        # That group closes here; the folder closes the left side, then the spacer.
+        (['      .child(div().flex_1())'],
+         ['      )',
+          '      .when(Boolean(where), el => el.child(divider(t)).child(h_flex().gap(GAP).items_center().child(label("folder", where))))',
+          '      .child(div().flex_1())'], 1),
+    ],
 }
 
 # Only the sidebar mods get the +2px text bump; the tab bar keeps upstream's sizes.
@@ -500,6 +658,15 @@ SIZE_MAP: dict[str, str] = {
 SIZE_RE = re.compile(r"text_size\((\d+(?:\.\d+)?)\)")
 CLONE_SUFFIX = "-green"
 
+# Helper files the clone runs as a process, which the shipped mod does not have. They are
+# written into the clone on every refresh (a probe is a program, not a one-line string);
+# the status bar also carries its probe's source inline in main.js as PROBE, so it can run
+# on another machine -- with_status_clock builds that literal from the same embedded copy.
+PROBE_FILES: dict[str, dict[str, str]] = {
+    "agents": {"activity-probe.js": "mods/agents-green/activity-probe.js"},
+    "workspace-status": {"metrics.py": "mods/workspace-status-green/metrics.py"},
+}
+
 # The personalization's own files, bundled so a clean Herdr home can be set up from
 # this script alone. Grouped under the names `--only` accepts. A missing file is
 # written and reported as created; a file that differs from the bundled copy is
@@ -542,7 +709,7 @@ GITHUB_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
 
 # Bump on every change: a stale copy silently regenerates older clones, which is how
 # the rose and the sort modes disappeared once. Compare it in the header before trusting a run.
-VERSION = "1.19"
+VERSION = "1.20"
 BACKUP_DIR_NAME = "mod-backups"
 # `agents-green.bak-20261115-191951`, the shape an earlier version wrote into mods/.
 BACKUP_RE = re.compile(r"\.bak-\d{8}-\d{6}$")
@@ -1318,17 +1485,37 @@ EMBEDDED_RESOURCES = {
         b"j40Acfx44UXTRHeCnWMcHKC9FzRVJP/717+7qOFq5pnknZgDw0Wnitw8UpU3vSpPH9Z5e5CGDyI9Du/z/PMZ6yo3yZa0fbOj7X/+e1jbVpP3aOsx"
         b"uT/wq423D5ZZoQ9C6k+zQ+p6pN6i7e3R9uj/KTX1cg=="
     ),
+    'mods/workspace-status-green/metrics.py': (
+        b"eNqFVt2O1DYUvs9TnIYLkjabnekuFZp2kIBSFYkCElRcrFYZb+LspCR2ajs7u6KgPk0frE/S79jJ/CwLzUXi2Mfn9zs/9745Hqw5vmjUsVRX1N+4"
+        b"tVYnURzHr5SktsFL17TW1lGrRUW1NuTWkn6VpjJknXCDpQthFvT09e8ZdbLT5oaEqqhq7HsSlnppSqmcuJQ2j6K3uLvaaPPe9qKUR4HB0aWRUq2o"
+        b"0xWZQVlIaPhl9HC5ptWaZa3uW1rJa1muFiQ85RrMlY7qppX2xjrZsaaNs6Q3KvMqsKKlNnIk9epa7HQdTjOy2lPUzeVgpAXRlSSnI5xj0+gOcnqj"
+        b"S2ltTo8VPNOoy6BaJ8o1u6YUSmkHq4UFC8KJkb02TlZsuRralvWIWAp8RK2ECDZMuFEq6cFRo6A9fAv17VpvWIrA5e5CGthDlZasvfMKwoWEp5PO"
+        b"NKXN+xs6q3VbSXPO23SPPsRlP8QLmn+fn2QUIyD4OZ3nD/HDIcHfDyf57GMUvWjUcA2FRWXpmA39keSVRPQ09DXUt8Ih2vCCfQ/X93ZwTbuizVoq"
+        b"1gq2st6ibWWVRz9zsLG1smtPdt9694LOx5pvGWZOrz3AvE05oyyKvKeLoh4c/FEU1HTsQfKeFa7RykbRuPeH1Wpaazutgsjt3832wDWdjKJ79EaW"
+        b"WsHIC+k2wJkPutvoYPQxg4Ks6HrAaAGQw/tSeeA5IEZKb0HGkTEOzKYzjiEzAhKBTBZldpHSMLUVvSdQ8toxqvPo3fOXP796R0ua5fMHURRVsp6y"
+        b"I+mFcQuqkWMug7d0K8e/lI4ehRX9RS+1kgsPgKb2ggKl3+HHSDhRebJo7x95pKqkE9fJLJ8hSRuVzGd+6T/0LbF4Og7s0hT76agfwFS0DJTkC4ow"
+        b"UfBeoHADlmeNghl4ne902zRuTbqXKol3jo8zOLTUFTC/jAdXHz2MU04dPttd5aduZIsYLol5J1eiHWTqq5FfQpa/kzOcuWolaW77tnFJejZfnJ9v"
+        b"WTVVK8EkcDs7OafvKBl/Ts/Zqy0UDBspPaJTkq2VNEtvu9gO3USWeaYhLx0w2xYibBUCkibfhGPAJLetlH0SwJDu3boYb13cvgWtRgr6aTmJ+N+g"
+        b"T8hKprtH01XEiZJR1NGoKaz4nG7EAGrI1zFQi9Ihd6qmdGfWmRB5WPHhY3Rn5MGwUbX+UvD5bGcex9j3IYT48IQfJTqZUZHBarSopafMGc0Nl44k"
+        b"XsTp3TBi+gkiBxTwdiA6FLS184xFsnWMwxE6s/O9QDK8mDC/lC6Jf5PdW96FsSOKxJVoWnERcHhA+Hg6ibeB3xGjuu48/nU+v6CdenlA997Jk6Gu"
+        b"pbF3nDxFP5PVTsXBooONUAMetpLuwhfTjuCZABN6RTE21v26sI+d7ABJY6Vw5mZn4VjHAztubkr/KRb0+sXT2en8ARTTPUdZtKHda9WieYX6ftjD"
+        b"rGcpr0vZO3ruuT4zRps7kyj7Qv0MauRcESfbAQFpUICWYzZz4cwOya8a4wZkU5iMUJbGu3s1thMoyN5J4DdmlO/pXAhubC7M5dXZfFudpi2uT3Nv"
+        b"+D6Rr1foq2EaeBs6FEYHboDclrx3/PCFtjWK4ZzzHX1jGuek4g7UlGvf0D8d//v3PyuCRSBcYzTKDxXUGEKEW+fyuocMgMEk4Sz1mRTIvFJ3UMaf"
+        b"RqTDqeAFH+G99f4hFmpv5hTRHNXeOMulJYl9cYrTw4QFy2zkuNfEsv1qtqVn/b54+zaa97H0zH+AwcUOnk9ePJvN5pw205AHPyo//WCUQCmskU1h"
+        b"lAxjIYdlK7wX1n5u/WAxPzMc/KyT8yBX+L3J2VtKP3Yv97ITRHnI0bAeM3XPiFdvbiXDyGMbiN5wrePpK6+GrrfJNGR6L40zJt67EZM/H9N0P4lm"
+        b"QDuCWBRcPzHnLZcUFwVjvyjiIJsDLK9RkUNGpNF/mKn6lQ=="
+    ),
     'layouts/my-green.json': (
-        b"eNrNWNuSojAQfecrLPZVXWQsy9lf2bKsQAKkDAmVRB13yn/f3EQuQXTGmd03SXfOSZ/QF3kPJpMQw/DXJOSMyXCqn1PCKILbjLNSGd7VklqkoETa"
-        b"rQSYGje1dkBcYEb1cjRfzBerUK2fDYY8VciiHh1ogQnkSDv/Nrstbk0vMEQJ4A66gZAysi/pdb0H1ARrACYcUFhva0EmhKW7tillVCIq63hrQ8kM"
-        b"2pHxnahAimZpoXRBs5wjdYaG77mFJ/Af1Aer3tTacjW464gpZMct5CBXjpLvUeBx9ATr1JsRLKTwB93RcVjLLkWTRivQxh8R9qa4TYEtdF/WnkjD"
-        b"8loJEc4LTbUYBSmxDvw1Cm64DQgBchXP1whhof8DIRpPmwdfw0zVEsS/OvmmneTirBIeLUJ3mk5CdWO8O39Xr4EP4fJrU1eqHobdH6/WQYfS3cBy"
-        b"eV0AplSso3olAeku52xPjSRWiGtV5EixgYRowgwQYeN0BJ1Sq+V8Xp2VIBFPu2kN9pnSGj+/tGq1ZgmDJ3+Qlwb34ZraaKhPKiRKRFNIUokPqLdX"
-        b"awWov2goW4EANMnis44wt+/SsHh9zlM/NkcHBIg5OzmCkwgH/IpLaXuJBjwqJrB0o4lkle8Y3kN0suxHtIzWEYii0O/M+E2tjhjKQlfg6ZCWhHFz"
-        b"yxbo7lNmLN2Lcd54jBekqb7Lu3k5gNgQe5HDHFTKtvba9EzpK8HdMtx/vq8j67eNDOeRZ/q5na0+qi5dvyz0eIUEnvwdpx6ibxwhwwQNpchoBXkg"
-        b"n68ZnSCpGunMEg94nx/J+JEI0wLQ/N/EeKH+hihzLIt98q1BOsrHgvOsbrwvtms89Ss6mu+bB8Za0+df6hFqbKiN11HfYmar16hvKTCEJiFvToqt"
-        b"46pKACGmebfwXYrhvZOzBHIvvmBidsAfmabi9Z2D7sDwGTifdlN13xNwqf7omOhqo/hZAsnx24yrkWheKU3dd4YMS1vDD7ZJuk8MiKs7BmTLVKBY"
-        b"npRLNF/Fbdv1dmyNXbgRexHXp4P4gJttvNu2fW3anQBLYj5aKBvV/c2ucpBlON0SPaSIK7PrmQv9938TnIO/XPOQ5Q=="
+        b"eNrNWNtu4jAQfc9XoOwrsCFFiO6vrBByYiexcOzINlC24t/XN0IuDoGWdvetzEzO8RxnLs17MJmEGIa/JiFnTIZT/TsljCK4zTgrleNdmZSRghLp"
+        b"sBJgasKU7YC4wIxqczRfzBerUNnPBkOeKmRRjw60wARypIN/m6ctbk0vMEQJ4A66gZAysi/p1d4DaoI1ABMOKKwfa0EmhKW7titlVCIq63xrR8kM"
+        b"2pHxnahAimZpoXRBs5wjdYZG7LmFJ/Af1Aer3pRtuRp86ogpZMct5CBXgZLvUeAJ9CTr1JsRLKTwJ93RcVjLLkWTRivQxh8R9qa4TYEtdF/WnkjD"
+        b"8loJEc4LTbUYBSmxTvw1Cm6EDQgBcpXP1whhof8DIRq/Ng++hpnqJYh/dfFNO8XFWSU8WoTuNJ2C6uZ4d/2uXgMfwuWvTd2pehj2+Xi1DjqU7gaW"
+        b"y6sBmFaxjmpLAtJdztmeGkmsENeuyJFiAwnRhBkgwubpCDqtVsv5vD4rQSKedtMa7DOtNX5+a9VqzRIGT/4kLwPuwz21MVCf1EiUiKaRpBIfUO9Z"
+        b"rRWg/qahfAUC0BSLzzvC3L5Lw+KNOU/92BwdECDm7OQITiIciCsure0lGoiomMDSrSaSVb5jeA/RqbIf0TJaRyCKQn8w4ze1OmIoC92Bp0NaEsbN"
+        b"LVugu0+ZsXQvxnnjMV6Qpvou7+blAGJD7EUOc1Ap39rr0zulrwV323D/930TWb9tZLiOPNvP7Wr1UXXp+m2hxysk8NTvOPUQfeMIGSZoqERGO8gD"
+        b"9Xyt6ARJNUhnlngg+vxIxY9kmBaA5v8mxwv1N2SZY1nsk29N0lE+lpzHuvG+2G7w1K/oaL1vHlhrzZx/qVeosaU2Xkd9j9mtXqO+p8AQmoK8uSm2"
+        b"jqs6AYSY5t3Gd2mG927OEsi9+IKN2QJ/YqeK13euuwMraOBi2qPVfVXApfp3x+RYO8XPEkiO32ZcLUbzSinrvjZkWNpOfrCj0n1oQFzdNCBbptLF"
+        b"8qRCovkqbvuud2Q77cIt2ou4Ph3EB9wc5t3h7RvW7gRYEvPpQvmonnLWykGW4XRL9Koirsxuci70R4BNcA7+Av15kyM="
     ),
     'themes/verde-neon-cyber.json': (
         b"eNp9ksFygyAQhu95CsdeewAlG9MbSeQlOp2OQZIwGnBQm0Mm716FhGDGFi/s/7Hs7i/XRRTF+4JXR6N7VcYfUfyGCMoQjd9HdNBGBIjZ5VArasE7"
@@ -1374,7 +1561,8 @@ def embedded_resource(name: str) -> bytes:
 def patch_base(original: str, name: str) -> tuple[str, list[str], dict[str, int], set[str]]:
     crlf = original.count("\r\n")
     preferred = "\r\n" if crlf > original.count("\n") - crlf else "\n"
-    text, report = apply_rules(original, RULES.get(name, []), name, eol=preferred if name in CANONICAL_MODS else None)
+    rules = with_status_clock(name, RULES.get(name, []))
+    text, report = apply_rules(original, rules, name, eol=preferred if name in CANONICAL_MODS else None)
     sizes, unknown = {}, set()
     if name in SIZE_MODS:
         text, sizes, unknown = bump_sizes(text)
@@ -1444,12 +1632,12 @@ def plan_clone(home: Path, name: str, *, dry_run: bool, backup: bool) -> tuple[d
     output[entry] = (source[entry], text.encode("utf-8"))
     for extra_name, extra_text in EXTRA_FILES.get(name, {}).items():
         output[Path(extra_name)] = (0o644, extra_text.encode("utf-8"))
-    if name == 'agents' and name in CANONICAL_MODS:
-        helper = Path("activity-probe.js")
-        output[helper] = (0o644, embedded_resource("mods/agents-green/activity-probe.js"))
+    # Helpers the shipped mod does not have: a probe the clone runs as a process.
+    for extra_name, resource in PROBE_FILES.get(name, {}).items():
+        output[Path(extra_name)] = (0o644, embedded_resource(resource))
     result = {"mod": name, "clone": dst.name, "rules": report, "sizes": sum(sizes.values()),
               "unknown": sorted(unknown), "bumps": name in SIZE_MODS, "delta": delta, "syntax": how}
-    portable = ("activity-probe.js",) if name == "agents" else ()
+    portable = tuple(PROBE_FILES.get(name, {}))
     return finish_plan(result, dst, output, dry_run=dry_run, backup=backup, portable=portable)
 
 
@@ -1804,6 +1992,7 @@ def check_layout(home: Path, installed: bool = False) -> list[str]:
         "agents": "agents" + CLONE_SUFFIX,
         "sidebar-footer": "workspace-chrome" + CLONE_SUFFIX,
         "tabs": "tabs" + CLONE_SUFFIX,
+        "status": "workspace-status" + CLONE_SUFFIX,
     }
     seen: dict[str, str] = {}
 

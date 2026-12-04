@@ -1,9 +1,12 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
+import shutil
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -1000,3 +1003,383 @@ class RefreshCanonical(unittest.TestCase):
                 self.assertIn('already matches 2', result.stdout)
                 self.assertEqual(snapshot(), before)
             self.assertFalse((home / 'mod-backups').exists())
+
+
+class RefreshStatusBar(unittest.TestCase):
+    """The bottom bar is the shipped `workspace-status` mod, cloned and given host metrics."""
+
+    root = Path(__file__).resolve().parents[1]
+
+    def layout_home(self, directory, mod):
+        import json
+
+        home = Path(directory)
+        (home / 'layouts').mkdir(parents=True)
+        node = {'id': 'status', 'type': 'block', 'content': {'mod': mod}, 'size': {'px': 28}}
+        (home / 'layouts/my-green.json').write_bytes(json.dumps({'children': [node]}).encode('utf-8'))
+        return home
+
+    def test_layout_warns_when_the_status_block_still_uses_the_shipped_mod(self):
+        with tempfile.TemporaryDirectory() as directory:
+            problems = refresh.check_layout(self.layout_home(directory, 'workspace-status'))
+            status = [note for note in problems if "'status'" in note]
+            self.assertEqual(len(status), 1, problems)
+            self.assertIn('workspace-status', status[0])
+            self.assertIn('workspace-status-green', status[0])
+
+    def test_layout_accepts_the_status_clone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            problems = refresh.check_layout(self.layout_home(directory, 'workspace-status-green'))
+            self.assertNotIn('status', ' '.join(problems))
+
+    def test_bundled_layout_names_the_status_clone(self):
+        import json
+
+        data = json.loads(refresh.embedded_resource('layouts/my-green.json').decode('utf-8'))
+        seen = {}
+
+        def walk(node):
+            if not isinstance(node, dict):
+                return
+            if node.get('id') and isinstance(node.get('content'), dict):
+                seen[node['id']] = node['content'].get('mod')
+            for child in node.get('children') or []:
+                walk(child)
+
+        walk(data)
+        self.assertEqual(seen.get('status'), 'workspace-status-green')
+
+    def shipped(self):
+        return (self.root / 'tests/fixtures/herdr-v0.1.16/workspace-status.js').read_text(encoding='utf-8')
+
+    def test_the_clone_patches_the_shipped_bar(self):
+        text, _report, _sizes, _unknown = refresh.patch_base(self.shipped(), 'workspace-status')
+        self.assertIn('bg(t.surface)', text)
+        self.assertNotIn('bg(t.chrome)', text)
+        self.assertIn('class WorkspaceStatusGreen', text)
+        self.assertIn('.child(this.figures(t))', text)
+        self.assertIn('label("folder", where)', text)
+        self.assertIn('const PROBE = "', text)
+
+    def test_the_clone_carries_the_probe_source_inline(self):
+        # The probe's text travels inside the mod (PROBE), byte for byte the same
+        # the bundle embeds and the clone installs as metrics.py.
+        import json
+        import re
+
+        text, _report, _sizes, _unknown = refresh.patch_base(self.shipped(), 'workspace-status')
+        probe = re.search(r'^const PROBE = ("(?:[^"\\]|\\.)*");$', text, re.M)
+        self.assertIsNotNone(probe, 'the generated clone has no PROBE constant')
+        self.assertEqual(json.loads(probe.group(1)).encode('utf-8'),
+                         refresh.embedded_resource('mods/workspace-status-green/metrics.py'))
+
+    def test_the_clone_runs_the_probe_on_the_space_machine(self):
+        # A space on another machine is measured, not skipped: `on` carries the
+        # machine to exec and the early return is gone. One code path for local
+        # and remote -- the source is inline either way, never a file path.
+        text, _report, _sizes, _unknown = refresh.patch_base(self.shipped(), 'workspace-status')
+        self.assertIn('if (space?.machine) options.on = space.machine;', text)
+        self.assertNotIn('if (space?.machine) return;', text)
+        self.assertIn('exec(python, ["-c", PROBE, space?.folder ?? ""], options)', text)
+        self.assertNotIn('appHome', text)
+
+    def test_the_reference_clone_is_what_the_script_generates(self):
+        # The reference keeps the shipped mod's CRLF; the fixture is the LF copy of it.
+        reference = (self.root / 'mods/workspace-status-green/main.js').read_text(encoding='utf-8')
+        text, _report, _sizes, _unknown = refresh.patch_base(self.shipped(), 'workspace-status')
+        self.assertEqual(text, reference.replace('\r\n', '\n'))
+
+    def test_the_clone_installs_its_metrics_probe(self):
+        probe = refresh.embedded_resource('mods/workspace-status-green/metrics.py')
+        self.assertIn(b'disk', probe)
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'the probe reads /proc')
+    def test_the_probe_reports_cpu_memory_and_disk_as_percentages(self):
+        import json
+        import subprocess
+
+        probe = refresh.embedded_resource('mods/workspace-status-green/metrics.py')
+        result = subprocess.run([sys.executable, '-c', probe.decode('utf-8')],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        figures = json.loads(result.stdout)
+        for name in ('cpu', 'mem', 'disk'):
+            self.assertIn(name, figures)
+            self.assertTrue(0 <= figures[name] <= 100, f'{name}={figures[name]}')
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'the probe reads /proc')
+    def test_the_probe_measures_the_disk_of_a_tilde_folder(self):
+        # The mod passes the space's folder as written, which is `~/…` under home: a path
+        # `shutil` cannot stat, so the bar would never have a Disk figure.
+        import json
+        import subprocess
+
+        probe = refresh.embedded_resource('mods/workspace-status-green/metrics.py')
+        with tempfile.TemporaryDirectory() as directory:
+            os.mkdir(os.path.join(directory, 'space'))
+            env = dict(os.environ, HOME=directory)
+            result = subprocess.run([sys.executable, '-c', probe.decode('utf-8'), '~/space'],
+                                    capture_output=True, text=True, timeout=30, env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(len(result.stdout.splitlines()), 1)
+            self.assertIsNotNone(json.loads(result.stdout)['disk'])
+
+    def test_the_status_rules_are_exact_and_anchored_in_the_fixture(self):
+        fixture = self.shipped()
+        for search, _replace, expected in refresh.RULES['workspace-status']:
+            needle = '\n'.join(search) if isinstance(search, list) else search
+            self.assertNotEqual(expected, refresh.ANY)
+            self.assertEqual(fixture.count(needle.replace('{{eol}}', '\n')), expected, needle)
+
+    def test_the_agents_probe_keeps_its_0644_mode(self):
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            source = home / 'mods/agents/main.js'
+            source.parent.mkdir(parents=True)
+            source.write_bytes((self.root / 'tests/fixtures/herdr-v0.1.16/agents.js').read_bytes())
+            result = subprocess.run([sys.executable, '-B', str(self.root / 'refresh-mod-clones.py'),
+                                     '--home', str(home), '--no-color', '--only', 'agents'],
+                                    capture_output=True, text=True)
+            self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
+            self.assertEqual((home / 'mods/agents-green/activity-probe.js').stat().st_mode & 0o777, 0o644)
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'the probe reads /proc')
+    def test_the_probe_reports_a_disk_for_every_existing_folder_form(self):
+        # The mod hands the probe the space folder as written (`~/x`) and an absolute path
+        # unchanged: both must reach shutil. Only a path that truly does not exist is null.
+        import json
+        import subprocess
+
+        probe = self.root / 'mods/workspace-status-green/metrics.py'
+        with tempfile.TemporaryDirectory() as directory:
+            os.mkdir(os.path.join(directory, 'space'))
+            env = dict(os.environ, HOME=directory)
+            forms = ('~', '~/space', os.path.join(directory, 'space'))
+            for argument in forms:
+                result = subprocess.run([sys.executable, str(probe), argument],
+                                        capture_output=True, text=True, timeout=30, env=env)
+                self.assertEqual((result.returncode, result.stderr), (0, ''), argument)
+                self.assertEqual(len(result.stdout.splitlines()), 1, argument)
+                disk = json.loads(result.stdout)['disk']
+                self.assertTrue(isinstance(disk, float) and 0 <= disk <= 100, f'{argument}: disk={disk}')
+            gone = subprocess.run([sys.executable, str(probe), os.path.join(directory, 'gone')],
+                                  capture_output=True, text=True, timeout=30, env=env)
+            self.assertIsNone(json.loads(gone.stdout)['disk'])
+
+    # --- the clone's tick, driven through the stub harness -------------------
+    # A chainable node that swallows any builder call and records its children,
+    # so `figures(t)` can render without gpui-kit.
+    STUB_NODE = textwrap.dedent('''
+        const node = () => {
+          const kids = [];
+          const proxy = new Proxy(function() {}, {
+            get: (_target, prop) => {
+              if (prop === 'kids') return kids;
+              if (prop === 'when') return (cond, fn) => { if (cond) fn(proxy); return proxy; };
+              if (prop === 'child') return (kid) => { kids.push(kid); return proxy; };
+              return () => proxy;
+            },
+          });
+          return proxy;
+        };
+    ''')
+
+    STUB_HERDR = textwrap.dedent('''
+        import { readFileSync, writeFileSync } from 'node:fs';
+        const steps = JSON.parse(process.env.STEPS ?? '[]');
+        const statePath = process.env.STATE_PATH;
+        let state = {};
+        try { state = JSON.parse(readFileSync(statePath, 'utf8')); } catch {}
+        let index = 0;
+        export const calls = [];
+        export const writes = [];
+        export const exec = async (python, args, options = {}) => {
+          calls.push({ python, on: options.on ?? null });
+          const step = steps[index++];
+          if (typeof step === 'undefined') throw new Error('exec ran out of steps');
+          if (step === null) throw new Error('exec: command not found (' + python + ')');
+          return step;
+        };
+        export const spaces = () => [{ active: true, machine: 'dev-machine', folder: '/tmp/space' }];
+        export const shared = (key) => state[key];
+        export const snapshot = () => state;
+        export const setShared = (key, value) => {
+          writes.push(key);
+          state[key] = value;
+          writeFileSync(statePath, JSON.stringify(state));
+        };
+    ''')
+
+    def stub_home(self, directory):
+        text, _report, _sizes, _unknown = refresh.patch_base(self.shipped(), 'workspace-status')
+        root = Path(directory)
+        for name, source in (
+                ('gpui-kit', 'export class View {}\n' + self.STUB_NODE.replace('export const node;\n', '') +
+                 'export const div = () => node();\nexport const svg = () => node();\n'),
+                ('gpui-base', self.STUB_NODE.replace('export const node;\n', '') + 'export const h_flex = () => node();\n'),
+                ('herdr', 'export const home = () => "/tmp/space";\n'
+                 'export const agents = () => [];\n'
+                 'export const theme = () => ({});\n'
+                 'export const run = 0, keys = 0;\n'
+                 'export const window = () => null;\n'
+                 + self.STUB_HERDR)):
+            (root / 'node_modules' / name).mkdir(parents=True)
+            (root / 'node_modules' / name / 'index.js').write_text(source, encoding='utf-8')
+        (root / 'package.json').write_text('{"type":"module"}', encoding='utf-8')
+        (root / 'mod.mjs').write_text(text, encoding='utf-8')
+        return root
+
+    def run_tick(self, root, steps):
+        import subprocess
+
+        (root / 'probe.mjs').write_text(textwrap.dedent('''
+            const { calls, writes, snapshot } = await import('herdr');
+            const { default: viewClass } = await import('./mod.mjs');
+            const view = Object.create(viewClass.prototype);
+            view.load = snapshot()['status.load'] ?? null;
+            const cx = { notified: 0, timer: { every: () => {} }, notify() { this.notified += 1; } };
+            await view.refresh(cx);
+            const texts = [];
+            const walk = (kid) => {
+              if (typeof kid === 'string') { texts.push(kid); return; }
+              for (const inner of kid.kids ?? []) walk(inner);
+            };
+            walk(view.figures({ dim: 'dim', blocked: 'blocked' }));
+            process.stdout.write(JSON.stringify({ execs: calls, writes, state: snapshot(), texts, notified: cx.notified }));
+        '''), encoding='utf-8')
+        result = subprocess.run(
+            [shutil.which('node'), str(root / 'probe.mjs')], capture_output=True, text=True, timeout=60,
+            env={**os.environ, 'STEPS': json.dumps(steps), 'STATE_PATH': str(root / 'state.json')})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def figures_of(self, tick):
+        return {'cpu': tick['state']['status.load']['cpu'],
+                'mem': tick['state']['status.load']['mem'],
+                'disk': tick['state']['status.load']['disk']}
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node to run the clone')
+    def test_the_probe_falls_back_from_python3_to_python_and_caches_the_name(self):
+        # The interpreter belongs to the space's machine, not to the app's window: the
+        # cached name goes first, then python3 and python, deduplicated. A rejected
+        # exec, a 127 code or an unparseable stdout move the tick to the next name.
+        first = '{"cpu": 3.4, "mem": 21, "disk": 50}'
+        second = '{"cpu": 4.4, "mem": 22, "disk": 51}'
+        third = '{"cpu": 5.4, "mem": 23, "disk": 52}'
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.stub_home(directory)
+            # Tick 1, cold cache: python3 is rejected, python answers.
+            tick = self.run_tick(root, [None, {'code': 0, 'stdout': first}])
+            self.assertEqual(tick['execs'], [{'python': 'python3', 'on': 'dev-machine'},
+                                             {'python': 'python', 'on': 'dev-machine'}])
+            self.assertEqual(self.figures_of(tick), {'cpu': 3.4, 'mem': 21, 'disk': 50})
+            self.assertEqual([text for text in tick['texts'] if text.endswith('%')], ['3%', '21%', '50%'])
+            self.assertEqual(tick['state']['status.python'], 'python')
+            self.assertEqual(tick['notified'], 1)
+            # Tick 2: the cached name is asked directly, exactly one exec per tick.
+            tick = self.run_tick(root, [{'code': 0, 'stdout': second}])
+            self.assertEqual([call['python'] for call in tick['execs']], ['python'])
+            self.assertEqual(self.figures_of(tick), {'cpu': 4.4, 'mem': 22, 'disk': 51})
+            self.assertEqual(tick['writes'], ['status.load'])
+            self.assertEqual(tick['notified'], 1)
+            # Tick 3: the cached name answers 127, the fallback answers — and the
+            # deduped order keeps `python` from being retried after its failure.
+            tick = self.run_tick(root, [{'code': 127, 'stdout': ''}, {'code': 0, 'stdout': third}])
+            self.assertEqual([call['python'] for call in tick['execs']], ['python', 'python3'])
+            self.assertEqual(self.figures_of(tick), {'cpu': 5.4, 'mem': 23, 'disk': 52})
+            self.assertEqual(tick['state']['status.python'], 'python3')
+            self.assertEqual(tick['writes'], ['status.python', 'status.load'])
+            self.assertEqual(tick['notified'], 1)
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node to run the clone')
+    def test_a_tick_with_identical_figures_writes_and_notifies_nothing(self):
+        # setShared("status.load", …) redraws every mod and cx.notify() again: a tick
+        # whose figures match the ones already drawn costs no shared write and no redraw.
+        figures = {'cpu': 3.4, 'mem': 21, 'disk': 50}
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.stub_home(directory)
+            (root / 'state.json').write_text(json.dumps({'status.python': 'python3',
+                                                        'status.load': figures}), encoding='utf-8')
+            before = (root / 'state.json').read_bytes()
+            tick = self.run_tick(root, [{'code': 0, 'stdout': json.dumps(figures)}])
+            self.assertEqual([call['python'] for call in tick['execs']], ['python3'])
+            self.assertEqual(tick['writes'], [])
+            self.assertEqual(tick['notified'], 0)
+            self.assertEqual((root / 'state.json').read_bytes(), before)
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node to run the clone')
+    def test_the_folder_shortener_respects_a_separator_boundary(self):
+        # `home()` has no trailing slash, so `/home/ana-2` must not become `~-2`.
+        import json
+        import subprocess
+        import textwrap
+
+        text, _report, _sizes, _unknown = refresh.patch_base(self.shipped(), 'workspace-status')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, source in (
+                    ('gpui-kit', 'export class View {}\nexport const div = 0, svg = 0;\n'),
+                    ('gpui-base', 'export const h_flex = 0;\n'),
+                    ('herdr', 'export const home = () => "/home/ana";\nexport const spaces = () => [];\n'
+                              'export const agents = () => [];\nexport const theme = () => ({});\n'
+                              'export const run = 0, window = 0, keys = 0, exec = 0;\n'
+                              'export const shared = 0, setShared = 0;\n')):
+                (root / 'node_modules' / name).mkdir(parents=True)
+                (root / 'node_modules' / name / 'index.js').write_text(source, encoding='utf-8')
+            (root / 'package.json').write_text('{"type":"module"}', encoding='utf-8')
+            (root / 'mod.mjs').write_text(text, encoding='utf-8')
+            (root / 'probe.mjs').write_text(textwrap.dedent("""
+                const view = Object.create((await import('./mod.mjs')).default.prototype);
+                process.stdout.write(JSON.stringify([
+                  view.short({ folder: '/home/ana' }),
+                  view.short({ folder: '/home/ana/x' }),
+                  view.short({ folder: '/home/ana-2/x' }),
+                ]));
+            """), encoding='utf-8')
+            result = subprocess.run([shutil.which('node'), str(root / 'probe.mjs')],
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), ['~', '~/x', '/home/ana-2/x'])
+
+    def test_the_bar_reads_machine_load_branch_agents_folder_with_the_hint_last(self):
+        # The left group in the order asked for; the spacer and the palette hint stay last,
+        # so only the hint sits on the right.
+        text, _report, _sizes, _unknown = refresh.patch_base(self.shipped(), 'workspace-status')
+        order = [
+            '.child(label(space?.machine ? "server" : "monitor"',
+            '.child(this.figures(t))',
+            'label("branch", space.branch)',
+            'child(`${list.length} agents`)',
+            'label("folder", where)',
+            '.child(div().flex_1())',
+            '.child(div().id("palette")',
+        ]
+        positions = [text.index(marker) for marker in order]
+        self.assertEqual(positions, sorted(positions), [m for m in order])
+
+    def test_the_bar_separates_its_groups_with_a_hairline(self):
+        # Three rules: machine | load | branch + agents | folder. A group with nothing to
+        # show takes its divider with it, so no rule is drawn twice in a row.
+        text, _report, _sizes, _unknown = refresh.patch_base(self.shipped(), 'workspace-status')
+        self.assertEqual(text.count('el => el.child(divider(t))'), 2)
+        self.assertEqual(text.count('\n      .child(divider(t))\n'), 1)
+        self.assertIn('const divider = (t) => div().w(1).h(12).flex_none().bg(t.border);', text)
+        self.assertIn('if (!shown.length) return null;', text)
+        # The group is gated on there being a figure at all: `.child(null)` would break the chain.
+        self.assertIn('.when(this.hasFigures(), el => el.child(divider(t))', text)
+
+    def test_the_clone_patches_a_base_whose_agents_line_moved(self):
+        # The installed base of a newer app spells the agents block differently; the bar's
+        # rules must not depend on that line, or the clone refuses and the bar goes stale.
+        drifted = self.shipped().replace(
+            '.child(h_flex().gap(6).items_center().child(div().size(6).rounded(3).bg(t.dim)).child(`${list.length} agents`)',
+            '.child(h_flex().gap(7).items_center().child(div().size(7).rounded(4).bg(t.dim)).child(`${list.length} agents`)',
+        ).replace('· ${needs} needs you', '· ${needs} need you')
+        self.assertNotEqual(drifted, self.shipped())
+        text, report, _sizes, _unknown = refresh.patch_base(drifted, 'workspace-status')
+        self.assertTrue(all(hits == 1 for _search, _replace, hits in report), report)
+        self.assertIn('gap(7)', text)          # the base's agents block rides inside untouched
+        self.assertIn('need you', text)
+        self.assertIn('label("folder", where)', text)

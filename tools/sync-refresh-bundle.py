@@ -15,6 +15,7 @@ SOURCES = (
     f'{FIXTURES}/agents.js', f'{FIXTURES}/tabs.js',
     'mods/agents-green/main.js', 'mods/agents-green/activity-probe.js',
     'mods/tabs-green/main.js',
+    'mods/workspace-status-green/metrics.py',
     'layouts/my-green.json',
     'themes/verde-neon-cyber.json', 'themes/verde-neon-elegant.json',
     'settings.json',
