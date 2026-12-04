@@ -14,11 +14,11 @@ mods y cómo diagnosticar problemas o volver atrás. La paleta está documentada
 | `layouts/my-green.json` | Layout propio, clonado de `main`: marco de foco de 2 px, radio 2 y los paneles de Files, Changes y GitHub conectados | Sí |
 | `backgrounds/matrix-rain.png` | Lluvia de katakana que se ve detrás de los terminales gracias a `terminal_opacity` | Sí |
 | `settings.json` | Activa el tema, fija las fuentes y el tamaño | Sí |
-| `mods/*-green/` | Cuatro clones de mods de Herdr con el sidebar en `--surface`, la rosa de gentle-shell, el modo de orden `Zones` y el botón de GitHub | Sí |
+| `mods/*-green/` | Cinco clones de mods de Herdr con el sidebar en `--surface`, la rosa de gentle-shell, el modo de orden `Zones`, el botón de GitHub y la barra de estado con el sondeo de CPU, memoria y disco | Sí |
 | `mods/github/` y `mods/git/` | [herdr-github](https://github.com/alarboulletmarin/herdr-github) (MIT): panel de GitHub y diálogo de cambios. **No se incluyen acá**, se bajan de su repo; `refresh-mod-clones.py` le aplica los dos parches a `mods/github/main.js` | Sí, se bajan de su repo |
 | `mods/issues/` | Retirado: el panel de [herdr-issues](https://github.com/jankeesvw/herdr-issues) que usaba este layout ya no se incluye | No |
 | — (no viven acá) | [better-files](https://github.com/munza/herdr-mods/tree/main/better-files) y [better-changes](https://github.com/munza/herdr-mods/tree/main/better-changes) (Apache-2.0): el árbol de archivos y el panel Git que usa el layout | Sí, se bajan de su repo |
-| `refresh-mod-clones.py` | Re-clona y re-parchea los cuatro mods desde el Herdr instalado, e instala el layout, los temas y `settings.json` en una máquina limpia | No (es una herramienta) |
+| `refresh-mod-clones.py` | Re-clona y re-parchea los cinco mods desde el Herdr instalado, e instala el layout, los temas y `settings.json` en una máquina limpia | No (es una herramienta) |
 | [`tools/make-matrix-rain.py`](../tools/make-matrix-rain.py) | Genera `backgrounds/matrix-rain.png` desde una semilla | No (es una herramienta) |
 | `design/agents-panel/` | Tres tableros de gentle-design para el panel de agentes: estado al borde, tabla monoespaciada y prioridad por atención | No |
 | `design-system/myDESIGN.md` | El sistema de diseño del que salen todos los colores | No |
@@ -40,6 +40,7 @@ de configuración.
 | `mods/agents-green/` | Clon del mod `agents`: fondo en `surface`, fila enfocada en `raised`, la rosa de gentle-shell, un tercer modo de orden, `Zones`, y el sondeo de subagentes de Gentle Shell (`activity-probe.js`) | Opcional — requiere el layout |
 | `mods/spaces-green/` | Clon del mod `spaces`: fondo en `surface` y cada space como **tarjeta** de tres líneas — chip de color, rama con `↑/↓` y el agente que lo trabaja—, con borde de estado a la izquierda y separadores de máquina en versalitas. Activo en `raised` | Opcional — requiere el layout |
 | `mods/workspace-chrome-green/` | Clon del mod `workspace-chrome`: brand (el logo de **ghosthvj**) y footer (Settings / Add machine) en `surface` | Opcional — requiere el layout |
+| `mods/workspace-status-green/` | Clon del mod `workspace-status`: la barra inferior suma `CPU · Memory · Disk` del equipo del space justo después del nombre de la máquina y cierra el grupo de la izquierda con la carpeta —máquina │ carga │ rama + agentes │ carpeta, con un filete de 1 px entre grupos—, refrescado cada 5 s. Solo el hint de la paleta queda a la derecha | Opcional — requiere el layout |
 | — (no incluidos) | Mods de terceros [better-files](https://github.com/munza/herdr-mods/tree/main/better-files) y [better-changes](https://github.com/munza/herdr-mods/tree/main/better-changes) (Apache-2.0): árbol de archivos y panel Git. No se copian acá, se instalan desde su repo | Opcional — requiere el layout, ver abajo |
 | `mods/tabs-green/` | Clon del mod `tabs`: agrega el botón **GitHub** después de `Changes` y antes de los controles de ventana, reusando el ícono del mod upstream | Opcional — requiere el layout |
 
@@ -332,9 +333,9 @@ Con colores cuando la salida es un terminal (y texto plano si se redirige, o con
 Cada mod es un bloque: sus reglas una por línea, los tamaños, el tamaño del parche y el estado.
 
 ```
-herdr mod refresh v1.14
+herdr mod refresh v1.20
   home    /mnt/c/Users/Ghost/.config/herdr-app
-  script  24 rules · 4 bundled assets · agents, spaces, tabs, workspace-chrome
+  script  34 rules · 4 bundled assets · agents, spaces, tabs, workspace-chrome, workspace-status
 
   agents -> agents-green
     rule .bg(t.selected)                    -> .bg(t.raised)              1
@@ -345,7 +346,7 @@ herdr mod refresh v1.14
 
   summary
     refreshed       0  -
-    already matches 4  agents, spaces, workspace-chrome, tabs
+    already matches 5  agents, spaces, tabs, workspace-chrome, workspace-status
     new             0  -
     refused         0  -
 ```
@@ -411,11 +412,12 @@ herdr-app do layout.switch '{"name":"my-green"}'
 `shared.json`. Al primer clic o arrastre, Herdr crea `layouts/.state/my-green.json` con tu ajuste
 fino (anchos, tema, look del marco) sin tocar el archivo del layout.
 
-#### Los mods clonados (`agents-green`, `spaces-green`, `workspace-chrome-green`)
+#### Los mods clonados (`agents-green`, `spaces-green`, `workspace-chrome-green`, `workspace-status-green`)
 
-Catorce líneas cambiadas en total. Todos parten del mismo patrón: `theme().chrome` es un color que
-Herdr deriva y que el tema no puede escribir, así que el fondo se pide con `theme().surface`,
-que sí sale de `colors.surface` del tema.
+Nueve sustituciones sobre líneas que ya existían; las 105 líneas que la barra de estado agrega no
+entran en la tabla. Todos parten del mismo patrón: `theme().chrome` es un color que Herdr deriva y
+que el tema no puede escribir, así que el fondo se pide con `theme().surface`, que sí sale de
+`colors.surface` del tema.
 
 | Mod | Línea | Antes | Ahora |
 |---|---|---|---|
@@ -427,8 +429,10 @@ que sí sale de `colors.surface` del tema.
 | `spaces` | 475 | `.bg(t.chrome)` | `.bg(t.surface)` |
 | `workspace-chrome` | 42 | `.bg(t.chrome)` | `.bg(t.surface)` |
 | `workspace-chrome` | 48 | `.bg(t.chrome)` | `.bg(t.surface)` |
+| `workspace-status` | 23 | `.bg(t.chrome)` | `.bg(t.surface)` |
 
-Con los tres, el sidebar entero queda en `--surface` (`#0A1410`) y desaparece la costura.
+Con los cuatro, el chrome entero —sidebar y barra de estado— queda en `--surface` (`#0A1410`) y
+desaparece la costura.
 `theme().selected` era la fuente del gris neutro `#1A1C1D` que no está en tu paleta; cambiado por
 `theme().raised` (`#160D2B`, tu `--panel`).
 
@@ -437,7 +441,49 @@ que sigue en su lugar: el clon no rompe iconos. Los archivos conservan los salto
 original, para que un `diff` contra el mod de Herdr muestre sólo estas líneas.
 
 `mods/` originales son de Herdr y se reemplazan en cada arranque; las copias `-green/` son tuyas y no
-se tocan. Volver atrás es cambiar los cuatro nombres en `layouts/my-green.json`.
+se tocan. Volver atrás es cambiar los cinco nombres en `layouts/my-green.json`.
+
+#### La barra de estado (`workspace-status-green`)
+
+Son nueve reglas: una cambia el fondo a `surface` como en los otros clones, otra achica el gap de
+la cadena (16 → 20, que es el aire entre grupos) y las siete restantes agregan. No reescriben la barra: suman un bloque de métodos (`init`, `refresh`, `short`, `hasFigures`, `figures`),
+cinco constantes (`TICK`, `HIGH`, `PROBE` —la fuente del sondeo escrita dentro del mod—, `divider` y
+`GAP`) —las 105 líneas que agrega el parche entran casi todas por el ancla de la clase—, la carga
+detrás de la máquina, la carpeta al final del grupo, una línea en `render()` (`const where`) y los
+cuatro nombres nuevos del import de `herdr` (`exec`, `home`, `shared`, `setShared`), que es todo lo
+que necesita el sondeo.
+
+El grupo de rama + agentes se abre en la **línea de la rama** y se cierra antes del espaciador, así
+que el bloque de agentes queda adentro sin que ninguna regla lo toque. Eso importa: una base cuya
+redacción de agentes cambió (la de una app más nueva) se parchea igual, porque ninguna ancla pasa por
+esa línea.
+
+La barra se lee como grupos separados por un filete de 1 px (`divider`, del color del borde):
+máquina │ `CPU · Memory · Disk` │ rama + agentes │ carpeta. Dentro de un grupo el gap es corto
+(`GAP` 8) y entre grupos manda el gap de la cadena (20); el filete va en medio, así que cada grupo respira 20 px de cada lado. Un grupo sin nada que mostrar se lleva su
+filete, así que nunca quedan dos líneas seguidas: sin cifras todavía, la barra arranca
+máquina │ rama + agentes │ carpeta. El espaciador y el hint de la paleta cierran, así que a la
+derecha solo se ve `Ctrl P  commands`.
+
+Herdr no tiene comando de estadísticas y un mod no ve el sistema de archivos, así que el sondeo es
+el que mide: la fuente de `metrics.py` viaja dentro del mod como la constante `PROBE` y `exec` la
+corre con `python3 -c PROBE carpeta`, local o en la máquina del space activo vía la opción `on` de
+`exec`. El intérprete lo elige la **máquina del space**, no la de la aplicación: cada tick prueba
+primero el nombre que funcionó la última vez (`shared("status.python")`) y después `python3` y
+`python` (sin repetir ninguno); el primero que responde se recuerda para el tick siguiente. La
+instalación sigue escribiendo `metrics.py` junto al mod, que es la copia contra la que se compara la
+fuente inlinada. `WINDOW` de dos muestras de `/proc/stat` da el CPU, `/proc/meminfo` la memoria y
+`shutil.disk_usage` el disco de la carpeta del space —el mod le pasa la carpeta tal cual viene del
+core, con `~` incluido, y el sondeo la expande—. Fuera de Linux usa `psutil` si está instalado. Lo
+que no puede medir lo devuelve en `null` y la barra omite esa cifra en vez de dibujar un guion.
+`cx.timer.every(5000, …)` refresca, y `setShared("status.load", …)` guarda la última lectura y
+redibuja la ventana entera —por eso son cinco segundos—, pero solo cuando la lectura cambia: un
+tick con cifras idénticas no escribe ni notifica, y no redibuja.
+
+Un space de otra máquina sí muestra cifras: el sondeo corre en su máquina (`on`), con la fuente
+viajando dentro del mod, así que no hay que instalar nada allá —solo hace falta `python3` o
+`python` en esa máquina. Un sondeo que falla deja las cifras anteriores en su lugar y la barra
+nunca imprime un error.
 
 **Necesitan el layout `my-green`**: es el único archivo que apunta esos bloques a los clones. Si volvés
 a `main`, Herdr usa los mods originales y no ves el cambio.
@@ -448,6 +494,7 @@ Verificación en la app (una línea por mod):
 herdr-app check %USERPROFILE%\.config\herdr-app\mods\spaces-green
 herdr-app check %USERPROFILE%\.config\herdr-app\mods\agents-green
 herdr-app check %USERPROFILE%\.config\herdr-app\mods\workspace-chrome-green
+herdr-app check %USERPROFILE%\.config\herdr-app\mods\workspace-status-green
 ```
 
 #### La rosa de gentle-shell y el modo `Zones`

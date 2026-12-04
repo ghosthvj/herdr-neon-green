@@ -1,13 +1,13 @@
 # herdr-neon-green
 
-Verde neón para [Herdr](https://github.com/herdrdev/herdr-app): el logo de **ghosthvj** en la barra lateral, las tarjetas de spaces, dos temas, el layout `my-green` y un fondo Matrix detrás de los terminales. Incluye el tema a juego para Gentle Shell.
+Verde neón para [Herdr](https://github.com/herdrdev/herdr-app): el logo de **ghosthvj** en la barra lateral, las tarjetas de spaces, la barra de estado con CPU, memoria y disco del equipo, dos temas, el layout `my-green` y un fondo Matrix detrás de los terminales. Incluye el tema a juego para Gentle Shell.
 
 ![Herdr con el layout my-green](docs/herdr-neon-green.png)
 
 ## Requisitos
 
-- **Herdr** instalado y abierto al menos una vez. La app crea sola los mods base (`agents`, `spaces`, `tabs`, `workspace-chrome`) en su directorio de configuración; de ahí salen los clones que pinta este repo.
-- **Python 3** para `refresh-mod-clones.py`.
+- **Herdr** instalado y abierto al menos una vez. La app crea sola los mods base (`agents`, `spaces`, `tabs`, `workspace-chrome`, `workspace-status`) en su directorio de configuración; de ahí salen los clones que pinta este repo.
+- **Python 3** para `refresh-mod-clones.py` y para el sondeo de CPU, memoria y disco de la barra de estado: corre **en la máquina del space** (la fuente viaja dentro del mod) y prueba `python3` primero y `python` después, recordando el que responde; la máquina remota necesita al menos uno de los dos.
 - Opcional: **GitHub CLI** con `gh auth login` para el panel de GitHub (los projects piden además el scope `read:project`).
 
 ## Instalar desde cero
@@ -25,7 +25,7 @@ Verde neón para [Herdr](https://github.com/herdrdev/herdr-app): el logo de **gh
    |---|---|
    | `themes/` | los dos temas, `verde-neon-cyber` y `verde-neon-elegant` |
    | `layouts/` | el layout `my-green` |
-   | `mods/` | los cuatro mods del sidebar ya pintados |
+   | `mods/` | los cinco mods ya pintados: cuatro del sidebar y la barra de estado |
    | `backgrounds/` | la lluvia de katakana |
    | `settings.json` | activa el tema Cyber y las fuentes |
 
@@ -78,7 +78,7 @@ Es un solo archivo, con todo lo necesario adentro: puedes copiarlo solo a otra m
 ```sh
 python3 refresh-mod-clones.py --dry-run            # no escribe nada
 python3 refresh-mod-clones.py                      # todo
-python3 refresh-mod-clones.py --only agents        # un mod (agents, spaces, tabs, workspace-chrome)
+python3 refresh-mod-clones.py --only agents        # un mod (agents, spaces, tabs, workspace-chrome, workspace-status)
 python3 refresh-mod-clones.py --only themes        # un grupo (layout, themes, settings)
 python3 refresh-mod-clones.py --only github        # solo los parches del panel
 ```
