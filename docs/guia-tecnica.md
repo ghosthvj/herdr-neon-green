@@ -229,10 +229,14 @@ re-rendered*. Si pasa, se baja ese número en el `mod.json` **instalado** (no en
 
 **El botón Edit (`editor-green`).** El árbol monta un visor de sólo lectura en el panel central: un
 clic en un archivo abre la vista previa, y eso queda **byte a byte como lo trae el upstream**. El
-complemento es que ese visor se pueda editar, y eso lo presta el mod propio: `refresh-mod-clones.py`
-—en la corrida normal, o con `--only better-files`— añade un botón **Edit** a la barra de acciones del
-visor, dentro de `viewerActions()`, que abre el archivo en una pestaña nueva con `tab.new` apuntando a
-`editor-green`, con `on` con la máquina del space (o del visor si no hay):
+complemento es que ese visor se pueda editar, y eso lo presta el mod propio. Además del botón en la
+barra, el menú contextual del archivo gana su propia entrada con la misma acción, así que se edita
+desde cualquiera de los dos lugares: `refresh-mod-clones` —en la corrida normal, o con
+`--only better-files`, que parchea todos los archivos del mod— añade **dos accesos**: un botón
+**Edit** a la barra de acciones del visor, dentro de `viewerActions()`, y una entrada **Edit** en el
+menú contextual del archivo (`menuItems(target)`), inmediatamente después de «Open in new tab». Ambos
+abren el archivo en una pestaña nueva con `tab.new` apuntando a `editor-green`, con `on` con la
+máquina del space (o del visor si no hay):
 
 ```js
 run("tab.new", {
@@ -243,34 +247,50 @@ run("tab.new", {
 })
 ```
 
-El parche va sobre `mods/better-files/views/viewer.js`, con dos reglas:
+El parche va sobre dos archivos de `better-files`, con dos reglas cada uno:
 
-1. la línea de import de `herdr`, que gana `run` (el botón emite `run`). Es **independiente de la
-   versión** del mod: no busca una lista exacta de nombres —upstream 1.7.0 importa
-   `readTextFile, setShared, shared, theme, window` y una instalación 1.5.1 importa `appHome, exec,
-   focused, …`—, sino que encuentra la línea que sea `import { … } from "herdr";`, mete `run` en la
-   lista que ya tenga y la reordena alfabéticamente sin distinguir mayúsculas, así que re-aplicar es
-   un no-op y la diferencia es una palabra. Si el archivo no tiene ninguna línea así —o tiene más de
-   una—, es una forma que no se adivina: se avisa con la regla y el archivo queda sin tocar (con la
-   corrida en código 0).
-2. la última cadena de la barra de acciones, `      .when(editors.length > 0, (el) =>`, verificada
-   única en el upstream 1.7.0 (y ASCII), que recibe antes de sí misma el `TextButton`
+1. la línea de import de `herdr`, que gana `run` (ambos accesos emiten `run`), en cada archivo (`views/
+   viewer.js` y `views/context-menu.js`). Es **independiente de la versión** del mod: no busca una lista
+   exacta de nombres —upstream 1.7.0 importa `readTextFile, setShared, shared, theme, window` y una
+   instalación 1.5.1 importa `appHome, exec, focused, …`—, sino que encuentra la línea que sea
+   `import { … } from "herdr";`, mete `run` en la lista que ya tenga y la reordena alfabéticamente sin
+   distinguir mayúsculas, así que re-aplicar es un no-op y la diferencia es una palabra. Si el archivo
+   no tiene ninguna línea así —o tiene más de una—, es una forma que no se adivina: se avisa con la
+   regla y el archivo queda sin tocar (con la corrida en código 0).
+2. En `views/viewer.js`, la última cadena de la barra de acciones, `      .when(editors.length > 0, (el) =>`,
+   verificada única en el upstream 1.7.0 (y ASCII), que recibe antes de sí misma el `TextButton`
    (`id: "viewer-edit"`, `label: "Edit"`) con el `run("tab.new")` de arriba; la propia cadena va al
    final del reemplazo, así que la estructura del archivo queda como estaba y el botón se mete entre
    los controles de la vista y la lista de editores externos.
+3. En `views/context-menu.js`, el menú es una lista de literales en `menuItems(target)`, con el
+   archivo en alcance dos líneas arriba
+   (`const file = { path: target.path, root: target.root, on: target.on };`). El primero es
+   `        { id: "open-tab", label: "Open in new tab", run: (cx) => this.openInNewTab(file, cx) },`,
+   una línea única verificada en upstream 1.7.0 (y ASCII), y después de ella entra la
+   entrada `Edit` (`id: "edit"`, `label: "Edit"`), que también emite
+   `tab.new` hacia `editor-green`: el nombre
+   del tab se calcula inline sobre la ruta (`file.path.split("/").pop()` —el menú no trae helper de
+   `baseName`, y la entrada no depende de uno) y `on` lleva la máquina del archivo o null. La línea
+   ancla va al principio del reemplazo, así que la lista queda como la escribió upstream, y el marcador
+   `id: "edit"` no aparece en ninguna versión conocida del upstream, así que mirar el marcador primero
+   mantiene en no-op una re-corrida.
 
-La detección de «ya está» son dos miradas distintas: la del import mira si `run` ya está en la lista
-de nombres (re-aplicar no toca el archivo), y la del botón mira el marcador (`id: "viewer-edit"`)
-primero, así que el reemplazo —que contiene a su propia ancla— no puede duplicarse; al escribir se
-guarda la copia previa en `mod-backups/viewer.js.bak-*` y se verifica con `node --check`. Si
-`better-files` no está instalado, es opcional: se reporta y la corrida sigue con código 0. Si el
-upstream mueve o reescribe la ancla de la barra —o deja de traer una línea de import de `herdr`
-reconocible— **avisa con la regla que dejó de matchear y deja el archivo sin tocar** (no adivina dónde
-insertar): el árbol y la vista previa siguen funcionando de upstream, sólo falta el botón, y se
-revisa el nuevo `viewer.js` para actualizar la regla. El mod sigue sin vendorarse acá: los tests
-llevan dos extractos (`tests/fixtures/better-files/viewer.excerpt.js` para la forma de upstream
-1.7.0 y `viewer-1.5.1.excerpt.js` para la forma 1.5.1 que motivó el parche version-independent, con
-la cabecera de licencia Apache-2.0 / munza).
+La detección de «ya está» son dos miradas distintas, por archivo: la del import mira si `run` ya está
+en la lista de nombres (re-aplicar no toca el archivo), y las de los dos inserts miran el marcador
+(`id: "viewer-edit"`, `id: "edit"`) primero, así que el reemplazo —que contiene a su propia ancla— no
+puede duplicarse; al escribir se guarda la copia previa en `mod-backups/viewer.js.bak-*` y
+`mod-backups/context-menu.js.bak-*` y se verifica con `node --check`. Cada archivo del mod es una
+pieza independiente: los dos se parchean en cualquier corrida que pida `better-files` —la normal o
+`--only better-files`—, y si uno falta pero el mod está instalado (una versión de `better-files`
+más vieja puede traer archivos de menos), ese archivo es un aviso (amarillo) sin fallar la corrida,
+y el otro se parchea igual. Si `better-files` no está instalado, es opcional: se reporta y
+la corrida sigue con código 0. Si el upstream mueve o reescribe una ancla —o deja de traer una línea de
+import de `herdr` reconocible— **avisa con la regla que dejó de matchear y deja el archivo sin tocar**
+(no adivina dónde insertar): el árbol y la vista previa siguen funcionando de upstream, sólo falta el
+acceso, y se revisa el archivo nuevo de upstream para actualizar la regla. El mod sigue sin vendorarse
+acá: los tests llevan tres extractos (`tests/fixtures/better-files/viewer.excerpt.js` y
+`context-menu.excerpt.js` para la forma de upstream 1.7.0 y `viewer-1.5.1.excerpt.js` para la forma
+1.5.1 que motivó el parche version-independent, con la cabecera de licencia Apache-2.0 / munza).
 
 ### Los mods `github` y `git` (terceros, con un parche de claves)
 
@@ -425,10 +445,10 @@ Por fuera de ese bundle, `--only github` —o la corrida normal— re-aplica los
 `mods/github/main.js` cuando el mod está instalado: cada parche se aplica, se reporta como ya
 presente o —si el upstream cambió la forma del código— queda avisado sin escribir nada. La copia
 previa va a `mod-backups/main.js.bak-*` y el detalle está en la sección de los mods
-github y git de más arriba. Lo mismo, en su propia sección, vale para `--only better-files` y el botón
-**Edit** que se le añade al visor de archivos (`better-files`, de `munza/herdr-mods`: un solo parche
-de dos reglas). Los dos son instalaciones de archivo único como las de los assets: un clon que rechace
-sus reglas no defiere la suya.
+github y git de más arriba. Lo mismo, en su propia sección, vale para `--only better-files` y los accesos
+**Edit** que se le añaden al código de archivos (`better-files`, de `munza/herdr-mods`: dos archivos,
+`views/viewer.js` y `views/context-menu.js`, dos reglas cada uno). Los dos son instalaciones de archivo
+único como las de los assets: un clon que rechace sus reglas no defiere la suya.
 
 Lo que el script **no** instala, ni con `--force` ni con `--only`: el fondo Matrix
 (`backgrounds/matrix-rain.png`), los mods `mods/github` y `mods/git` del panel de GitHub, y los

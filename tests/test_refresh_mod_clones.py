@@ -700,12 +700,15 @@ class RefreshBetterFilesPatches(unittest.TestCase):
 
     root = Path(__file__).resolve().parents[1]
     fixture = root / 'tests/fixtures/better-files/viewer.excerpt.js'
+    menu_fixture = root / 'tests/fixtures/better-files/context-menu.excerpt.js'
     fixture_1_5_1 = root / 'tests/fixtures/better-files/viewer-1.5.1.excerpt.js'
     anchor = '      .when(editors.length > 0, (el) =>'
+    open_tab = '        { id: "open-tab", label: "Open in new tab", run: (cx) => this.openInNewTab(file, cx) },'
 
     @classmethod
     def setUpClass(cls):
         cls.upstream = cls.fixture.read_bytes()
+        cls.menu_upstream = cls.menu_fixture.read_bytes()
         cls.upstream_1_5_1 = cls.fixture_1_5_1.read_bytes()
 
     def setUp(self):
@@ -921,10 +924,11 @@ class RefreshBetterFilesPatches(unittest.TestCase):
         self.assertEqual(self.backup_names(), [])
         self.assertEqual(self.snapshot(), before)
 
-    def test_the_searches_are_ascii_and_unique_in_the_excerpt(self):
-        for fixture in (self.upstream, self.upstream_1_5_1):
-            text = fixture.decode('utf-8')
-            patches = refresh.EXTERNAL_MODS['better-files']['patches']
+    def test_the_searches_are_ascii_and_unique_in_their_excerpt(self):
+        excerpts = {'mods/better-files/views/viewer.js': self.upstream,
+                    'mods/better-files/views/context-menu.js': self.menu_upstream}
+        for rel, patches in refresh.EXTERNAL_MODS['better-files']['files']:
+            text = excerpts[str(rel)].decode('utf-8')
             for patch in patches:
                 if isinstance(patch, refresh.HerdrImportPatch):
                     self.assertTrue(patch.import_name.isascii(), patch.name)
@@ -933,6 +937,87 @@ class RefreshBetterFilesPatches(unittest.TestCase):
                 self.assertTrue(search.isascii(), name)
                 self.assertEqual(text.count(search), expected, name)
 
+    # --- the right-click menu (views/context-menu.js) -----------------------
+
+    def test_a_pristine_context_menu_gets_the_edit_entry_once_and_still_parses(self):
+        # The row's right-click menu gains the same action the preview bar has:
+        # `run` joins the herdr import, and after `open-tab` sits the `edit`
+        # entry (once), while the entries upstream ships stay byte for byte.
+        menu = self.put('mods/better-files/views/context-menu.js', self.menu_upstream)
+        code, out, err = self.call('--only', 'better-files')
+        self.assertEqual((code, err), (0, ''), out)
+        text = menu.read_bytes().decode('utf-8')
+        self.assertIn('import { run, shared, theme } from "herdr";', text)
+        self.assertNotIn('import { shared, theme } from "herdr";', text)
+        self.assertEqual(text.count(self.open_tab), 1)
+        self.assertEqual(text.count('id: "edit",'), 1)
+        self.assertIn('label: "Edit",', text)
+        self.assertIn('mod: "editor-green",', text)
+        self.assertIn('on: file.on ?? null', text)
+        self.assertIn('run("tab.new", {', text)
+        self.assertLess(text.index(self.open_tab), text.index('id: "edit",'))
+        self.assertIn('patched', out)
+        self.assertIn('previous kept as mod-backups/', out.replace('\\', '/'))
+        self.assertIn('mods/better-files/views/context-menu.js', out)
+        backups = [n for n in self.backup_names() if n.startswith('context-menu.js.bak-')]
+        self.assertEqual(backups[0] and (self.home / 'mod-backups' / backups[0]).read_bytes(), self.menu_upstream)
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node to check the patched file parses')
+    def test_the_patched_context_menu_is_valid_esm(self):
+        menu = self.put('mods/better-files/views/context-menu.js', self.menu_upstream)
+        self.assertEqual(self.call('--only', 'better-files')[0], 0)
+        text = menu.read_bytes().decode('utf-8')
+        ok, how = refresh.syntax_ok(text)  # node --input-type=module --check on the text
+        self.assertEqual((ok, how), (True, 'node --check'))
+
+    def test_a_second_run_reports_already_there_for_both_files_and_writes_nothing(self):
+        viewer = self.put('mods/better-files/views/viewer.js', self.upstream)
+        menu = self.put('mods/better-files/views/context-menu.js', self.menu_upstream)
+        self.assertEqual(self.call('--only', 'better-files')[0], 0)
+        before = {path: (path.stat().st_ino, path.read_bytes()) for path in (viewer, menu)}
+        backups = len(self.backup_names())
+        code, out, err = self.call('--only', 'better-files')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertEqual(out.count('up to date (nothing written)'), 2)
+        self.assertEqual(out.count('already there'), 4)
+        self.assertNotIn('patched\n', out)
+        self.assertEqual({path: (path.stat().st_ino, path.read_bytes()) for path in (viewer, menu)}, before)
+        self.assertEqual(len(self.backup_names()), backups)
+
+    def test_a_context_menu_whose_herdr_import_has_other_names_patches_too(self):
+        # A 1.5.1-shaped context-menu.js: its herdr import lists a different set
+        # of names than upstream 1.7.0. The typed rule does not pin a list; it
+        # puts `run` into whatever list the file already has — that is why only
+        # the typed import rule is needed here, no name-list patch at all.
+        older_import = b'import { appHome, exec, focused, layout, panes, setShared, shared, theme } from "herdr";'
+        older = self.menu_upstream.replace(b'import { shared, theme } from "herdr";', older_import)
+        self.assertNotEqual(older, self.menu_upstream)
+        menu = self.put('mods/better-files/views/context-menu.js', older)
+        code, out, err = self.call('--only', 'better-files')
+        self.assertEqual((code, err), (0, ''), out)
+        text = menu.read_bytes().decode('utf-8')
+        self.assertIn('import { appHome, exec, focused, layout, panes, run, '
+                      'setShared, shared, theme } from "herdr";', text)
+        self.assertNotIn(older_import.decode('utf-8'), text)
+        self.assertEqual(text.count(self.open_tab), 1)
+        self.assertEqual(text.count('id: "edit",'), 1)
+        self.assertIn('patched', out)
+
+    def test_a_missing_viewer_file_warns_and_the_context_menu_still_gets_patched(self):
+        # better-files 1.7.0 ships both files, but an installed mod may be an
+        # older version that ships fewer: the absent file is a warning for that
+        # file — not a failed run — and the file the mod does have is patched.
+        menu = self.put('mods/better-files/views/context-menu.js', self.menu_upstream)
+        code, out, err = self.call('--only', 'better-files')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('views/viewer.js', out)
+        self.assertIn('not in the installed mod', out)
+        self.assertIn('warning', out)
+        self.assertNotIn('not installed', out)
+        self.assertFalse((self.home / 'mods/better-files/views/viewer.js').exists())
+        text = menu.read_bytes().decode('utf-8')
+        self.assertIn('id: "edit",', text)
+        self.assertIn('run, shared, theme } from "herdr";', text)
 
 class RefreshInstallRecheck(unittest.TestCase):
     """Herdr writes into its mods while this runs; the pre-install re-check compares bytes only."""

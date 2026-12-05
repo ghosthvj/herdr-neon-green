@@ -67,14 +67,14 @@ El panel de GitHub (`herdr-github`, MIT) trae issues, pull requests, CI, milesto
 
 `refresh-mod-clones.py` le aplica dos parches locales a `mods/github/main.js` —uno arregla el remoto en spaces de otra máquina, el otro evita pisar claves de `localStorage`— y los conserva entre corridas. Si el mod no está, lo reporta y sigue; si el upstream cambió de forma, avisa y no toca el archivo.
 
-Al árbol de archivos (`better-files`) le pasa lo mismo, con un solo parche: **clic en el árbol = vista previa de sólo lectura** en el panel central, tal como viene de upstream, y sobre esa barra un botón **Edit** que abre el mismo archivo en el mod del editor (`editor-green`) en una pestaña nueva, en la máquina donde vive el archivo. Lo añade `refresh-mod-clones.py` —en la corrida normal, o con `--only better-files`— sobre `mods/better-files/views/viewer.js`: idempotente (si ya está, «up to date» y no escribe), con copia previa en `mod-backups/` y verificación con `node --check`. Si `better-files` no está instalado, lo reporta como opcional y la corrida sigue con código 0; si el upstream cambió de forma, avisa y deja el archivo solo — el árbol sigue funcionando, sólo falta el botón.
+Al árbol de archivos (`better-files`) le pasa lo mismo, y los accesos **Edit** van en dos lugares: **clic en el árbol = vista previa de sólo lectura** en el panel central, tal como viene de upstream, y sobre esa barra un botón **Edit** —en `mods/better-files/views/viewer.js`— que abre el mismo archivo en el mod del editor (`editor-green`) en una pestaña nueva; y en el menú contextual del archivo —`mods/better-files/views/context-menu.js`— una entrada **Edit** al lado de «Open in new tab», que abre lo mismo. En ambos casos en la máquina donde vive el archivo. Lo añade `refresh-mod-clones.py` —en la corrida normal, o con `--only better-files`, que parchea todos los archivos del mod—: idempotente (si ya está, «up to date» y no escribe), con copia previa en `mod-backups/` y verificación con `node --check`. Si `better-files` no está instalado, lo reporta como opcional y la corrida sigue con código 0; si el upstream cambió de forma, avisa y deja el archivo solo — el árbol sigue funcionando, sólo falta el acceso; y si el archivo de algún parche no vén en la versión instalada del mod (una vieja puede traer archivos de menos), lo avisa sin fallar la corrida y parchea el resto.
 
 ## `refresh-mod-clones.py`
 
 Es un solo archivo, con todo lo necesario adentro: puedes copiarlo solo a otra máquina. Hace tres cosas:
 
 1. Clona los mods base de Herdr en sus versiones `-green` y les aplica las personalizaciones (colores, el logo, el modo `Zones`, el botón GitHub).
-2. Re-aplica los parches de los mods de terceros instalados: `github`, y en `better-files` el botón **Edit** del visor.
+2. Re-aplica los parches de los mods de terceros instalados: `github`, y en `better-files` los dos accesos **Edit** del visor (botón de la barra y entrada del menú contextual).
 3. Instala el layout, los dos temas, `settings.json` y el mod del editor cuando faltan. Si el archivo ya existe y difiere, lo reporta y no lo pisa: solo `--force` lo reemplaza, y guarda la copia previa en `mod-backups/`.
 
 ```sh
@@ -84,7 +84,7 @@ python3 refresh-mod-clones.py --only agents        # un mod (agents, spaces, tab
 python3 refresh-mod-clones.py --only themes        # un grupo (layout, themes, settings, editor)
 python3 refresh-mod-clones.py --only editor        # sólo el mod del editor; funciona en un home limpio
 python3 refresh-mod-clones.py --only github        # solo los parches del panel
-python3 refresh-mod-clones.py --only better-files  # solo el botón Edit del árbol de archivos
+python3 refresh-mod-clones.py --only better-files  # sólo los accesos Edit del árbol de archivos
 ```
 
 Desde WSL con Herdr en Windows:
@@ -104,7 +104,7 @@ layout (la corrida normal, o `--only editor`, incluso en un home sin `mods/`); s
 está y lo editaste a mano, lo reporta y no lo pisa sin `--force`. `main.test.mjs` nunca sale
 del repo.
 
-Se abre una pestaña así —desde la shell o desde un mod con `run()`—, o con el botón **Edit** de la barra del visor de `better-files` (lo añade `refresh-mod-clones.py`; el clic en el árbol sigue abriendo la vista previa de sólo lectura):
+Se abre una pestaña así —desde la shell o desde un mod con `run()`—, o con los accesos **Edit** de `better-files`: el botón de la barra del visor o la entrada **Edit** del menú contextual de un archivo (los añade `refresh-mod-clones.py`; el clic en el árbol sigue abriendo la vista previa de sólo lectura):
 
 ```sh
 herdr-app do tab.new '{"mod":"editor-green","props":{"file":"/abs/path"}}'

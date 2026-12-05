@@ -14,15 +14,17 @@ the previous copy into `<home>/mod-backups/` first.
 The GitHub panel and the `better-files` file tree are different: both are downloaded
 from their own repos and must stay where they sit (the layout binds `mod: "github"`
 and `mod: "better-files"`; neither gets a `-green` clone). A plain run -- or
-`--only github` / `--only better-files` -- re-applies the local fixes to their files
+`--only` `github` / `better-files` -- re-applies the local fixes to their files
 in place. On `mods/github/main.js`: upstream PR #6 for `follow()` (not merged) and
-the `github.`-prefixed localStorage keys. On `mods/better-files/views/viewer.js`: the
-**Edit** button the preview's action bar gains -- `run` joins the `herdr` import, and
-the button opens the file in our `editor-green` mod with `tab.new` on the machine the
-file lives on, while the read-only preview on click stays exactly as it is. Each
-patch is applied, reported as already there, or -- when the file no longer matches
-either shape -- left alone with a warning, never a failed run. A missing mod is an
-optional mod, reported as not installed.
+the `github.`-prefixed localStorage keys. On `mods/better-files`: the **Edit**
+actions -- the button on the preview's action bar (`views/viewer.js`) and the
+row's right-click menu entry (`views/context-menu.js`) -- which open the file in
+our `editor-green` mod with `tab.new` on the machine the file lives on, while the
+read-only preview on click stays exactly as it is. Each patch is applied, reported
+as already there, or -- when the file no longer matches either shape -- left alone
+with a warning, never a failed run. A missing mod is an optional mod, reported as
+not installed; a file the installed mod does not ship is a warning for that file,
+and its siblings are still patched.
 
     python refresh-mod-clones.py                 # use $HERDR_APP_HOME or ~/.config/herdr-app
     python refresh-mod-clones.py --home PATH     # explicit home
@@ -697,19 +699,20 @@ ASSETS: tuple[str, ...] = tuple(rel for rels in ASSET_GROUPS.values() for rel in
 # re-applies two small local fixes to `mods/github/main.js`, so they survive a fresh
 # download from upstream even if the PRs never merge.
 #
-# `better-files` (munza/herdr-mods, Apache-2.0, verified against upstream 1.7.0) is
-# the second such mod, and the only one of munza's this layout mounts whose file is
-# patched in place: a plain run -- or `--only better-files` -- adds the one thing it
-# cannot know about, our editor mod. Both tables feed `plan_external` through
-# EXTERNAL_MODS below.
+# better-files (munza/herdr-mods, Apache-2.0, verified against upstream 1.7.0) is
+# the second such mod, and the only one of munza's this layout mounts whose files
+# are patched in place: a plain run -- or `--only better-files` -- adds the one
+# thing it cannot know about, our editor mod. Both tables feed `plan_external`
+# through EXTERNAL_MODS below.
 #
 # Each entry in an optional mod's patch table is (patch name, search, replace,
 # expected occurrences, fix markers): the search is the upstream text to replace,
-# the expected count is exactly how often it must appear in the upstream file (both
-# searches here are verified unique in upstream 1.7.0, and each still ASCII), and
+# the expected count is exactly how often it must appear in the upstream file (every
+# search here is verified unique in upstream 1.7.0, and still ASCII), and
 # the markers are what counts as "the fix is already there" -- our replace, or the
 # wording upstream PR #6 uses if it is merged. "Already there" is checked first, so
-# a patch whose replace still contains its anchor (like the Edit button's) never
+# a patch whose replace still contains its anchor (like the Edit button's, or the
+# menu entry's) never
 # gets applied twice. A file that matches none of the shapes is not ours to guess:
 # the run reports it, leaves the file alone and keeps exit 0, because the mod is
 # optional.
@@ -781,28 +784,49 @@ def herdr_import_add(text: str, import_name: str) -> tuple[str, str]:
 
 # The better-files file tree, exactly like the GitHub panel: downloaded from
 # munza/herdr-mods, never vendored, and bound by its upstream name in the layout (`
-# stack` node `files`), so there is no better-files-green clone. One patch on
-# `mods/better-files/views/viewer.js`, two rules:
+# stack` node `files`), so there is no better-files-green clone. The Edit action
+# lives in two files, one patch pair each:
 #
-#   * `run` joins the `herdr` import, because the button issues `run("tab.new", ...)`.
-#     The rule is version independent: it is a HerdrImportPatch, which adds the name
-#     to whatever `import { … } from "herdr";` line the installed file already has
-#     and keeps the list sorted case-insensitively. Exact upstream name lists are a
-#     version trap: upstream 1.7.0 imports `readTextFile, setShared, shared, theme,
-#     window`, the user's 1.5.1 install imports `appHome, exec, focused, …`, and a
-#     rule pinned to one refused to patch the other. A file whose `herdr` import is
-#     missing or unreadable is a shape the script does not guess: the rule is
-#     reported as changed shape and the file is left alone.
-#   * The action bar built inside `viewerActions()` gains a TextButton before the
-#     one it already builds for external editors. The rule is an insertion before
-#     the bar's last `.when`, anchored on that chain line; the replace carries the
-#     anchor last, so the file keeps its shape and the button lands between the
-#     preview controls and the editors list. The anchor is verified unique in
-#     upstream 1.7.0.
+#   * `mods/better-files/views/viewer.js`, the read-only preview's action bar:
 #
-# Nothing else in the view changes: the click that opens the read-only preview in
-# the centre pane stays byte for byte what upstream ships.
+#     - `run` joins the `herdr` import, because the button issues
+#       `run("tab.new", ...)`. The rule is version independent: it is a
+#       HerdrImportPatch, which adds the name to whatever
+#       `import { … } from "herdr";` line the installed file already has and
+#       keeps the list sorted case-insensitively. Exact upstream name lists are
+#       a version trap: upstream 1.7.0 imports `readTextFile, setShared, shared,
+#       theme, window`, the user's 1.5.1 install imports
+#       `appHome, exec, focused, …`, and a rule pinned to one refused to patch
+#       the other. A file whose `herdr` import is missing or unreadable is a
+#       shape the script does not guess: the rule is reported as changed shape
+#       and the file is left alone.
+#     - The action bar built inside `viewerActions()` gains a TextButton before
+#       the one it already builds for external editors. The rule is an insertion
+#       before the bar's last `.when`, anchored on that chain line; the replace
+#       carries the anchor last, so the file keeps its shape and the button
+#       lands between the preview controls and the editors list. The anchor is
+#       verified unique in upstream 1.7.0.
+#
+#   * `mods/better-files/views/context-menu.js`, the file row's right-click
+#     menu, whose entries are plain object literals in `menuItems(target)` with
+#     `const file = { path: target.path, root: target.root, on: target.on };`
+#     in scope two lines above the first of them:
+#
+#     - the same HerdrImportPatch("run import", "run"): the menu entry issues
+#       `run("tab.new", ...)` too, and the typed rule is the only import rule
+#       this file needs (no name list is pinned anywhere).
+#     - The `Edit` entry, inserted right after the `open-tab` entry. The search
+#       is the whole one-line literal
+#       `{ id: "open-tab", label: "Open in new tab", run: ... }`, expected
+#       exactly once, and the replace carries that same line first, so the
+#       file's own structure stays as upstream wrote it; the marker
+#       `id: "edit",` appears nowhere upstream, so marker-first also keeps a
+#       re-run a no-op.
+#
+# Nothing else in either view changes: the click that opens the read-only
+# preview in the centre pane stays byte for byte what upstream ships.
 BETTER_FILES_REL = Path("mods/better-files/views/viewer.js")
+BETTER_FILES_MENU_REL = Path("mods/better-files/views/context-menu.js")
 BETTER_FILES_EDIT_BUTTON = [
     "      .when(Boolean(file), (el) =>",
     "        el.child(",
@@ -830,12 +854,44 @@ BETTER_FILES_PATCHES: tuple[HerdrImportPatch
      ('id: "viewer-edit",',)),
 )
 
+# The better-files context menu (`views/context-menu.js`), the row's right-click
+# menu: the same two-shape pattern as the viewer above -- the typed `run` import
+# plus one insertion, this time after the `open-tab` entry the menu leads with.
+# The name passed to the new tab is computed inline (`file.path.split("/").pop()`)
+# on purpose: the menu file has no `baseName` helper of its own, and the entry
+# should not depend on one.
+BETTER_FILES_MENU_PATCHES: tuple[HerdrImportPatch
+                                | tuple[str, str, list[str] | str, int, tuple[str, ...]], ...] = (
+    HerdrImportPatch("run import", "run"),
+    ("Edit menu entry",
+     '        { id: "open-tab", label: "Open in new tab", run: (cx) => this.openInNewTab(file, cx) },',
+     ['        { id: "open-tab", label: "Open in new tab", run: (cx) => this.openInNewTab(file, cx) },',
+      '        {',
+      '          id: "edit",',
+      '          label: "Edit",',
+      '          run: () =>',
+      '            run("tab.new", {',
+      '              name: file.path.split("/").pop(),',
+      '              mod: "editor-green",',
+      '              props: { file: file.path, on: file.on ?? null },',
+      '            }),',
+      '        },'],
+     1,
+     ('id: "edit",',)),
+)
+
 # The optional third-party mods patched in place: how main() and the `--only`
 # choices see them. `noun` is the wording inside the "not installed" state for a
-# home without the mod -- like the file itself, the panel is optional.
+# home without the mod -- like the file itself, the panel is optional. `files`
+# pairs every file the mod is patched on with its own patch table: github is a
+# one-file row, better-files spans two, and each file is planned (and written)
+# apart, so a file the installed mod does not ship is a warning for that file
+# while the others are still patched.
 EXTERNAL_MODS: dict[str, dict[str, object]] = {
-    "github": {"rel": GITHUB_REL, "noun": "panel", "patches": GITHUB_PATCHES},
-    "better-files": {"rel": BETTER_FILES_REL, "noun": "file tree", "patches": BETTER_FILES_PATCHES},
+    "github": {"noun": "panel", "files": ((GITHUB_REL, GITHUB_PATCHES),)},
+    "better-files": {"noun": "file tree",
+                     "files": ((BETTER_FILES_REL, BETTER_FILES_PATCHES),
+                               (BETTER_FILES_MENU_REL, BETTER_FILES_MENU_PATCHES))},
 }
 
 # Bump on every change: a stale copy silently regenerates older clones, which is how
@@ -2080,27 +2136,50 @@ def plan_asset(home: Path, relative: str, *, dry_run: bool, backup: bool, force:
     return result
 
 
-def plan_external(home: Path, mod: str, *, dry_run: bool) -> dict:
-    """Decide, per patch, what the optional third-party mod's file needs. Writes nothing.
+def plan_external(home: Path, mod: str, *, dry_run: bool) -> list[dict]:
+    """Decide, per file of an optional third-party mod, what each file needs. Writes nothing.
 
-    The one planner behind every EXTERNAL_MODS row (the GitHub panel was the first;
-    `better-files` is the second). The same three outcomes `plan_asset` weighs, per
-    patch: the fix is already there (any marker) -> up to date; the upstream text is
-    there in its expected count -> it is replaced; neither -> the file was
-    restructured and is not ours to guess, so the whole file is left alone and the
-    run reports a warning rather than failing. A missing mod is an optional mod,
-    reported as not installed.
+    The one planner behind every EXTERNAL_MODS row (the GitHub panel was the
+    first; `better-files` now spans two files -- the preview bar's Edit button
+    and the right-click menu's Edit entry -- because munza publishes both under
+    the one mod)). Per file, the same three outcomes `plan_asset` weighs: the
+    fix is already there (any marker) -> up to date; the upstream text is there
+    in its expected count -> it is replaced; neither -> the file was
+    restructured and is not ours to guess, so that whole file is left alone and
+    the run reports a warning rather than failing. A file the installed mod
+    does not ship is a warning for that file (older versions may carry fewer
+    files), never a failed run: its siblings are still patched. A mod whose
+    every file is missing is simply not installed.
     """
     spec = EXTERNAL_MODS[mod]
-    rel: Path = spec["rel"]
-    patches = spec["patches"]
-    target = home / rel
+    noun: str = spec["noun"]
+    files: tuple[tuple[Path, tuple], ...] = spec["files"]
+    targets = [home / rel for rel, _patches in files]
+    for target in targets:
+        if target.is_symlink():
+            raise Refused(f"{target} is a link; not deciding what it points at")
+    if not any(target.exists() for target in targets):
+        rel = str(files[0][0])
+        return [{"asset": rel, "patches": [], "warnings": (), "kind": "absent",
+                 "state": f"not installed (the {noun} is optional; nothing to do)"}]
+    return [plan_external_file(home, rel, home / rel, patches, dry_run=dry_run)
+            for rel, patches in files]
+
+
+def plan_external_file(home: Path, rel: Path, target: Path, patches: tuple, *, dry_run: bool) -> dict:
+    """One file of an optional external mod: already there, patched, or left alone.
+
+    A file the installed mod does not carry (an older version may ship fewer
+    files) is a warning for that file, never a failed run: the run keeps exit 0
+    and the mod's other files still get their patches.
+    """
     result: dict = {"asset": str(rel), "patches": [], "warnings": ()}
-    if target.is_symlink():
-        raise Refused(f"{target} is a link; not deciding what it points at")
     if not target.exists():
-        result.update(kind="absent",
-                      state=f"not installed (the {spec['noun']} is optional; nothing to do)")
+        result.update(kind="missing",
+                      state="absent in the installed mod (nothing written)")
+        result["warnings"] = (
+            f"{rel} is not in the installed mod (older versions may ship fewer files); "
+            "nothing was patched there",)
         return result
     if not (target.is_file() and S_ISREG(target.stat().st_mode)):
         raise Refused(f"{target} is not a regular file")
@@ -2189,7 +2268,7 @@ def install_assets(home: Path, plans: list, *, backup: bool) -> None:
     Single files commit atomically, so a failed asset leaves the previous content
     (moved back from the backup) exactly as it was.
     """
-    pending = [plan for plan in plans if plan["kind"] not in ("same", "absent", "unknown")]
+    pending = [plan for plan in plans if plan["kind"] not in ("same", "absent", "unknown", "missing")]
     if not pending:
         return
     backups = home / BACKUP_DIR_NAME
@@ -2303,8 +2382,8 @@ def main() -> int:
     parser.add_argument("--no-color", action="store_true", help="plain text (also honours NO_COLOR and pipes)")
     parser.add_argument("--only", action="append", choices=sorted({*RULES, *CANONICAL_MODS, *ASSET_GROUPS, *EXTERNAL_MODS}),
                         help="refresh just this mod or asset group (layout, themes, settings, editor); "
-                        "github re-applies the two patches to the downloaded panel and better-files adds "
-                        "its Edit button (repeatable)")
+                        "github re-applies its patches to the downloaded panel and better-files adds "
+                        "its Edit button and menu entry (repeatable)")
     args = parser.parse_args()
 
     global COLOR
@@ -2360,22 +2439,22 @@ def main() -> int:
     # bundled assets these are single-file atomics, independent of the clone
     # transaction -- a refused clone does not leave them unwritten, only a failure
     # here stops theirs.
-    external_plans: list[tuple[str, dict]] = []
+    external_plans: list[tuple[str, list[dict]]] = []
     external_warnings: list[tuple[str, str]] = []
     for name in external_names:
-        rel = str(EXTERNAL_MODS[name]["rel"])
         try:
-            plan = plan_external(home, name, dry_run=args.dry_run)
-            external_plans.append((name, plan))
-            external_warnings.extend((rel, w) for w in plan.get("warnings", ()))
-            # Same guard as the clones: if any clone refused, the home is left as it
-            # was instead of half-updated. A single patch on its own (--only) still
-            # installs, because then no clone can fail.
-            if not failures and not args.dry_run:
-                preflight_asset_backups(home, [plan], backup=not args.no_backup)
-                install_assets(home, [plan], backup=not args.no_backup)
+            file_plans = plan_external(home, name, dry_run=args.dry_run)
+            external_plans.append((name, file_plans))
+            for plan in file_plans:
+                external_warnings.extend((plan["asset"], w) for w in plan.get("warnings", ()))
+                # Same guard as the clones: if any clone refused, the home is left as it
+                # was instead of half-updated. A single patch on its own (--only) still
+                # installs, because then no clone can fail.
+                if not failures and not args.dry_run and plan["kind"] not in ("same", "absent", "unknown", "missing"):
+                    preflight_asset_backups(home, [plan], backup=not args.no_backup)
+                    install_assets(home, [plan], backup=not args.no_backup)
         except (Refused, OSError) as exc:
-            failures.append((rel, str(exc)))
+            failures.append((name, str(exc)))
 
     asset_plans: list = []
     asset_failures: list[tuple[str, str]] = []
@@ -2404,8 +2483,9 @@ def main() -> int:
 
     for r in results:
         show_mod(r)
-    for _name, r in external_plans:
-        show_asset(r)
+    for _name, file_plans in external_plans:
+        for r in file_plans:
+            show_asset(r)
     for r in asset_plans:
         show_asset(r)
     for name, message in failures + asset_failures:
@@ -2439,14 +2519,15 @@ def main() -> int:
                 f"{red('not replaced ' + str(len(asset_failures))) if asset_failures else dim('not replaced 0')}"
         print(f"    {(red if asset_failures else cyan)('assets'.ljust(15))} {str(len(asset_rels)).ljust(2)} {label}")
     if external_plans:
-        for name, plan in external_plans:
-            kind = plan["kind"]
-            word = {"patch": "patched" if not args.dry_run else "would patch",
-                    "same": "up to date", "absent": "not installed",
-                    "unknown": "left as is"}[kind]
-            mark = yellow if kind == "unknown" else cyan
-            print(f"    {mark(name.ljust(15))} {word.ljust(15)} {len(plan['patches'])} patches · "
-                  f"{len(plan['warnings'])} warning(s)")
+        for name, file_plans in external_plans:
+            for plan in file_plans:
+                kind = plan["kind"]
+                word = {"patch": "patched" if not args.dry_run else "would patch",
+                        "same": "up to date", "absent": "not installed",
+                        "missing": "absent file", "unknown": "left as is"}[kind]
+                mark = yellow if kind in ("unknown", "missing") else cyan
+                print(f"    {mark(name.ljust(15))} {word.ljust(15)} {plan['asset']} · "
+                      f"{len(plan['patches'])} patches · {len(plan['warnings'])} warning(s)")
     print()
     print(f"  {dim('next')} herdr-app check <home>/mods/<name>{CLONE_SUFFIX} {dim(chr(183))} Herdr hot-reloads mods, no restart")
     return 1 if failures or asset_failures else 0

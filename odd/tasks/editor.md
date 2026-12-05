@@ -15,7 +15,8 @@ Un editor propio, no un mod de terceros: abre un archivo en una pestaña de Herd
 - **T1** — S2–S5. El mod `editor-green`: abrir por `props` (`file`, `on`) o por un campo de ruta cuando no viene ninguno, montar `EditorState` (sintaxis del tema), marcar sucio, guardar con `Cmd/Ctrl+S` —`writeTextFile` cuando es local, `exec` con base64 a temporal + `mv` cuando es remoto, releyendo y comparando antes de escribir— y avisar éxito o error con `notify`. Abrir en pestaña con `run("tab.new", { mod, props })`. Route: mod + `node --test` al lado del mod; pendiente de commit.
 - **T2** — S3–S4. Instalación: el mod viaja en el repo y `refresh-mod-clones.py` lo instala en un home limpio (grupo de assets propio), y el `keys.json` de la app documenta la sección `mod:editor` con `editor.save`. Route: instalador + docs; pendiente de commit.
 - **T3** — S4–S5. Verificación en la app: `herdr-app check` sobre el mod, apertura de pestaña, edición, guardado local y guardado en `dev-machine`, y qué pasa con el archivo cambiado por fuera. Requiere la máquina del usuario. Cerrado (L7–L9).
-- **T4** — S2–S5. Un botón **Edit** en la barra de acciones del visor de `better-files` —el tercer mod de terceros, descargado de `munza/herdr-mods` (Apache-2.0, nunca vendorizado)— que abre el archivo en una pestaña `editor-green` con `tab.new` en la máquina donde vive el archivo (`this.viewerEntry()?.space ?? this.viewerSpace` como máquina por defecto), sin cambiar el clic que abre la vista previa de sólo lectura: «su click opens a read-only preview inside the centre pane and that must stay exactly as it is». Dos reglas sobre `mods/better-files/views/viewer.js`, verificadas únicas en upstream 1.7.0: `run` entra al import de `herdr`, y antes del `.when(editors.length > 0, …)` de `viewerActions()` entra el `TextButton` con `id: "viewer-edit"`. El instalador generaliza el parche de github en una tabla de mods externos opcionales (`EXTERNAL_MODS` + `plan_external`): ausente → opcional y corrida con código 0; parcheado → «up to date»; regla que no matchea → aviso con la regla y archivo sin tocar; escribir nunca falla la corrida, con copia en `mod-backups/` y `node --check`. `--only better-files` y la corrida normal lo aplican; la corrida en seco sigue honesta («would patch»). Route: instalador + docs; entregado, pendiente de commit.
+- **T4** — S2–S5. Accesos **Edit** en los dos lugares donde se encuentra un archivo en `better-files` —el tercer mod de terceros, descargado de `munza/herdr-mods` (Apache-2.0, nunca vendorizado)— sin cambiar el clic que abre la vista previa de sólo lectura: «su click opens a read-only preview inside the centre pane and that must stay exactly as it is». El botón en la barra de acciones del visor (`mods/better-files/views/viewer.js`): entra `run` al import de `herdr`, y antes del `.when(editors.length > 0, …)` de `viewerActions()` entra el `TextButton` con `id: "viewer-edit"` — ambas
+  anclas verificadas únicas en upstream 1.7.0. Y la entrada **Edit** (`id: "edit"`) del menú contextual de la fila de archivo (`mods/better-files/views/context-menu.js`), insertada justo después de la entrada `open-tab` con `run("tab.new")` hacia `editor-green` (`name` inline de `file.path.split("/").pop()`, `on: file.on ?? null`), misma regla de import y ancla única; mismo marcador-primero. El instalador generaliza el parche de github en una tabla de mods externos opcionales con varios archivos por mod (`EXTERNAL_MODS`, `plan_external` + `plan_external_file`): ausente → opcional y corrida con código 0; un archivo que la versión instalada no trae es un aviso para ese archivo, sin fallar la corrida, y los demás se parchean igual; parcheado → «up to date»; regla que no matchea → aviso con la regla y archivo sin tocar; escribir nunca falla la corrida, con copia en `mod-backups/` y `node --check`. `--only better-files` (todos sus archivos) y la corrida normal los aplican; la corrida en seco sigue honesta («would patch»). Route: instalador + docs; entregado, pendiente de commit.
 
 ## Log
 
@@ -57,3 +58,36 @@ Un editor propio, no un mod de terceros: abre un archivo en una pestaña de Herd
   docs: `docs/guia-tecnica.md` reescribe el argumento del import —version independent, la ancla del
   botón conserva su argumento de unicidad y marcador-primero—, `README.md` sin cambio (no repetía la
   lista de nombres). Pendiente de commit.
+- **L12** — T4 extendido: la misma acción **Edit** entra también al menú contextual de la fila de
+  archivo (`mods/better-files/views/context-menu.js`), al lado de «Open in new tab». Los tres cambios:
+  (1) `EXTERNAL_MODS` pasa de un `rel` por mod a `files`, una tupla (archivo, reglas): `github` queda
+  como fila de un solo archivo (y su camino es byte a byte el mismo — verificado diferencial contra el
+  script de HEAD en un temporal: mismos archivos resultantes y salida letra a letra igual, salvo el
+  resumen, que ahora nombra el archivo junto al recuento de parches y avisos, imprescindible para
+  que siga siendo verdad con dos archivos); (2) el planeador se parte en `plan_external` (elegir el
+  modo del mod: todos sus archivos ausentes → «not installed»; si el mod está pero un archivo no —
+  una versión vieja puede traer archivos de menos— es un aviso amarillo para ese archivo, cambio de
+  estado «absent file», y los demás se parchean igual) + `plan_external_file` (el cuerpo que ya
+  conocía: import → aplicado/ya está/cambio de forma; entrada → marcador `id: "edit"` primero, ancla
+  `open-tab` única en upstream 1.7.0, replace que abre con la propia línea ancla; escribir con
+  `node --check` y copia en `mod-backups/`); (3) los dos parches del menú —regla de import tipada
+  sin lista de nombres (no se añade `baseName`: el nombre va inline en la entrada,
+  `file.path.split("/").pop()`, así que sólo la regla de import hace falta) y la entrada `Edit`
+  literal, tal como venía en el encargo, con 8 espacios y sin cambiar la línea `open-tab`. Fixture
+  nuevo `tests/fixtures/better-files/context-menu.excerpt.js` (misma cabecera de atribución; trampa
+  encontrada al escribirlo: la primera redacción del header contenía el literal `id: "edit",` y el
+  parche marcado-primero reportaba «already there» sin escribir nada — reescrito para no contener su
+  propio marcador). RED observado contra el script previo: 4 fallos + 1 error en los 5 tests nuevos
+  contra el módulo viejo; luego GREEN. Sin RED directo en la app del usuario (no hay acceso a
+  `~/herdr-files/herdr-app`). Verificación del encargo: suite Python 103 OK (98 antes: 5 test nuevos,
+  y el cheque ASCII/unicidad ahora recorre los dos extractos), `tools/sync-refresh-bundle.py --check`
+  exit 0 (el bundle no cambia: los extractos no viajan dentro), `node --test mods/editor-green/`
+  17 pass / 0 fail. Corrida real en home arrojado (`mktemp -d`, ambos extractos como
+  `mods/better-files/views/{viewer,context-menu}.js`): `--only better-files` parchea los dos
+  (`applied` ×4, backups en `mod-backups/{viewer,context-menu}.js.bak-*`), la segunda corrida es
+  «already there» ×4 / «up to date» sin escrituras, y los dos archivos parcheados validan con
+  `node --input-type=module --check`. Extra observado fuera de los tests: la misma corrida sobre un
+  `context-menu.js` en CRLF conserva sus CRLF y el resultado queda bien. Cambio de docs: README
+  (el árbol de archivos ya no «un solo parche», los dos lugares y la entrada del menú), guía
+  (`El botón Edit` cubre los dos archivos, las tres reglas con sus argumentos de unicidad y el
+  aviso de forma desconocida), T4 extendido. Pendiente de commit.
