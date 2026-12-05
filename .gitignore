@@ -20,3 +20,7 @@ mods/github/
 mods/git/
 mods/better-files/
 mods/better-changes/
+
+# Promo scratch: local recordings and their live copy, never shipped.
+promo-herdr/
+promo-herdr-live/
