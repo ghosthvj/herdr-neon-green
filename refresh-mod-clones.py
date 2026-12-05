@@ -6,23 +6,29 @@ start and on every app update. The `-green` clones are user files and survive, b
 they stop tracking upstream. This script re-copies each clone from the current
 shipped mod and re-applies the small, documented patch. It also installs the
 personalization's own assets (`layouts/my-green.json`, the two
-`themes/verde-neon-*.json` and `settings.json`) on a clean Herdr home, without
-overwriting hand-edited ones: only `--force` replaces a differing file, moving
+`themes/verde-neon-*.json`, `settings.json` and the editor mod under
+`mods/editor-green/`) on a clean Herdr home, without overwriting hand-edited
+ones: only `--force` replaces a differing file, moving
 the previous copy into `<home>/mod-backups/` first.
 
-The GitHub panel is different: it is downloaded from alarboulletmarin/herdr-github
-and must stay where it sits (the layout binds `mod: "github"`, there is no
-`github-green` clone). A plain run -- or `--only github` -- re-applies the two local
-fixes to `mods/github/main.js` in place: upstream PR #6 for `follow()` (not merged)
-and the `github.`-prefixed localStorage keys. Each patch is applied, reported as
-already there, or -- when the file no longer matches either shape -- left alone
-with a warning, never a failed run. A missing file is an optional mod, reported
-as not installed.
+The GitHub panel and the `better-files` file tree are different: both are downloaded
+from their own repos and must stay where they sit (the layout binds `mod: "github"`
+and `mod: "better-files"`; neither gets a `-green` clone). A plain run -- or
+`--only github` / `--only better-files` -- re-applies the local fixes to their files
+in place. On `mods/github/main.js`: upstream PR #6 for `follow()` (not merged) and
+the `github.`-prefixed localStorage keys. On `mods/better-files/views/viewer.js`: the
+**Edit** button the preview's action bar gains -- `run` joins the `herdr` import, and
+the button opens the file in our `editor-green` mod with `tab.new` on the machine the
+file lives on, while the read-only preview on click stays exactly as it is. Each
+patch is applied, reported as already there, or -- when the file no longer matches
+either shape -- left alone with a warning, never a failed run. A missing mod is an
+optional mod, reported as not installed.
 
     python refresh-mod-clones.py                 # use $HERDR_APP_HOME or ~/.config/herdr-app
     python refresh-mod-clones.py --home PATH     # explicit home
     python refresh-mod-clones.py --dry-run       # report only, write nothing
-    python refresh-mod-clones.py --only layout   # one mod, or one asset group (repeatable)
+    python refresh-mod-clones.py --only layout   # one asset group
+                                                 # (layout, themes, settings, editor; repeatable)
 
 Exit codes: 0 all requested work done, 1 something was refused, 2 bad usage.
 
@@ -56,6 +62,7 @@ import time
 import zlib
 from stat import S_IMODE, S_ISDIR, S_ISREG
 from pathlib import Path
+from typing import NamedTuple
 
 # --- what gets patched ------------------------------------------------------
 # `theme().chrome` is a colour Herdr derives and no theme file can set; the
@@ -675,6 +682,12 @@ ASSET_GROUPS: dict[str, tuple[str, ...]] = {
     "layout": ("layouts/my-green.json",),
     "themes": ("themes/verde-neon-cyber.json", "themes/verde-neon-elegant.json"),
     "settings": ("settings.json",),
+    # The file editor is ours, not a clone: its three files ship in the bundle and
+    # install next to the layouts/themes on a clean home. `main.test.mjs` stays in
+    # the checkout; Herdr regenerates nothing inside a mod it did not install, so
+    # these three are plain bundled files with the same rules as every other asset
+    # (created when missing, never overwritten without `--force`).
+    "editor": ("mods/editor-green/main.js", "mods/editor-green/mod.json", "mods/editor-green/index.js"),
 }
 ASSETS: tuple[str, ...] = tuple(rel for rels in ASSET_GROUPS.values() for rel in rels)
 
@@ -682,14 +695,26 @@ ASSETS: tuple[str, ...] = tuple(rel for rels in ASSET_GROUPS.values() for rel in
 # alarboulletmarin/herdr-github and must stay where it sits (the layout binds mod:
 # "github", there is no github-green). Instead, a plain run -- or `--only github` --
 # re-applies two small local fixes to `mods/github/main.js`, so they survive a fresh
-# download from upstream even if the PRs never merge. Each entry is
-# (patch name, search, replace, fix markers): the search is the upstream text to
-# replace, the markers are what counts as "the fix is already there" -- our replace,
-# or the wording upstream PR #6 uses if it is merged. A file that matches none of
-# the three shapes is not ours to guess: the run reports it, leaves the file alone
-# and keeps exit 0, because the mod is optional.
+# download from upstream even if the PRs never merge.
+#
+# `better-files` (munza/herdr-mods, Apache-2.0, verified against upstream 1.7.0) is
+# the second such mod, and the only one of munza's this layout mounts whose file is
+# patched in place: a plain run -- or `--only better-files` -- adds the one thing it
+# cannot know about, our editor mod. Both tables feed `plan_external` through
+# EXTERNAL_MODS below.
+#
+# Each entry in an optional mod's patch table is (patch name, search, replace,
+# expected occurrences, fix markers): the search is the upstream text to replace,
+# the expected count is exactly how often it must appear in the upstream file (both
+# searches here are verified unique in upstream 1.7.0, and each still ASCII), and
+# the markers are what counts as "the fix is already there" -- our replace, or the
+# wording upstream PR #6 uses if it is merged. "Already there" is checked first, so
+# a patch whose replace still contains its anchor (like the Edit button's) never
+# gets applied twice. A file that matches none of the shapes is not ours to guess:
+# the run reports it, leaves the file alone and keeps exit 0, because the mod is
+# optional.
 GITHUB_REL = Path("mods/github/main.js")
-GITHUB_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+GITHUB_PATCHES: tuple[tuple[str, str, str, int, tuple[str, ...]], ...] = (
     # Upstream returned before reading the remote whenever the space had a machine
     # (`if (!cwd || on) return;`), so a terminal on WSL or any other machine always
     # showed "No repository": `repoOf(cwd, on)` already passes `on` to exec, so the
@@ -697,19 +722,125 @@ GITHUB_PATCHES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("follow (PR #6)",
      "if (!cwd || on) return;",
      "if (!cwd) return; // a space on a machine has a folder too: repoOf reads it through `on`",
+     1,
      ("if (!cwd) return;",)),
     # The upstream `issues` mod (since retired) used the same `spaces`/`repos`
     # localStorage keys with an incompatible {repo, on} value: the last one to write
     # left the other with an empty panel. Prefixed keys never collide.
-    ('remembered("repos")',  'remembered("repos")',  'remembered("github.repos")',  ('remembered("github.repos")',)),
-    ('remembered("spaces")', 'remembered("spaces")', 'remembered("github.spaces")', ('remembered("github.spaces")',)),
-    ('keep("repos",',        'keep("repos",',        'keep("github.repos",',        ('keep("github.repos",',)),
-    ('keep("spaces",',       'keep("spaces",',       'keep("github.spaces",',       ('keep("github.spaces",',)),
+    ('remembered("repos")',  'remembered("repos")',  'remembered("github.repos")',  1, ('remembered("github.repos")',)),
+    ('remembered("spaces")', 'remembered("spaces")', 'remembered("github.spaces")', 1, ('remembered("github.spaces")',)),
+    ('keep("repos",',        'keep("repos",',        'keep("github.repos",',        1, ('keep("github.repos",',)),
+    ('keep("spaces",',       'keep("spaces",',       'keep("github.spaces",',       1, ('keep("github.spaces",',)),
 )
+
+# An import patch is not a string rule because the exact list of names an
+# installed file imports is a version trap: better-files 1.7.0 ships
+# `readTextFile, setShared, shared, theme, window`, the user's 1.5.1 install has
+# `appHome, exec, focused, layout, panes, readTextFile, setShared, shared, theme`,
+# and any rule pinned to one of those lists refuses the other. The rule instead
+# names the one name that must join the list.
+class HerdrImportPatch(NamedTuple):
+    """A patch that adds one name to the file's `import { … } from "herdr";` line.
+
+    `name` is what the report calls it (`run import`); `import_name` is the name
+    that joins the list (`run`). Version independent: whatever names the
+    installed file already imports, the name lands among them sorted
+    case-insensitively, so a re-run is a no-op and the diff is one word. A file
+    without a single such line is a shape the script does not guess: reported as
+    changed shape, file left alone.
+    """
+    name: str
+    import_name: str
+
+
+HERDR_IMPORT_RE = re.compile(r'^import \{ ([^{}]*) \} from "herdr";', re.MULTILINE)
+
+
+def herdr_import_add(text: str, import_name: str) -> tuple[str, str]:
+    """Add `import_name` to the text's herdr import, sorted case-insensitively.
+
+    The line is found exactly — `^import { <names> } from "herdr";` — and only
+    the part up to the `;` is replaced, so CRLF and any line ending the file
+    uses stay untouched. Outcome: "already" when the name is in the list (the
+    text is returned byte for byte), "added" when the list gained it, or
+    "missing" when there is no such line (or more than one: a shape the script
+    does not guess).
+    """
+    matches = list(HERDR_IMPORT_RE.finditer(text))
+    for match in matches:
+        if import_name in (name.strip() for name in match.group(1).split(",")):
+            return text, "already"
+    if len(matches) != 1:
+        return text, "missing"
+    names = [name.strip() for name in matches[0].group(1).split(",") if name.strip()]
+    names.append(import_name)
+    names.sort(key=str.casefold)
+    new_line = f'import {{ {", ".join(names)} }} from "herdr";'
+    return text.replace(matches[0].group(0), new_line, 1), "added"
+
+
+# The better-files file tree, exactly like the GitHub panel: downloaded from
+# munza/herdr-mods, never vendored, and bound by its upstream name in the layout (`
+# stack` node `files`), so there is no better-files-green clone. One patch on
+# `mods/better-files/views/viewer.js`, two rules:
+#
+#   * `run` joins the `herdr` import, because the button issues `run("tab.new", ...)`.
+#     The rule is version independent: it is a HerdrImportPatch, which adds the name
+#     to whatever `import { … } from "herdr";` line the installed file already has
+#     and keeps the list sorted case-insensitively. Exact upstream name lists are a
+#     version trap: upstream 1.7.0 imports `readTextFile, setShared, shared, theme,
+#     window`, the user's 1.5.1 install imports `appHome, exec, focused, …`, and a
+#     rule pinned to one refused to patch the other. A file whose `herdr` import is
+#     missing or unreadable is a shape the script does not guess: the rule is
+#     reported as changed shape and the file is left alone.
+#   * The action bar built inside `viewerActions()` gains a TextButton before the
+#     one it already builds for external editors. The rule is an insertion before
+#     the bar's last `.when`, anchored on that chain line; the replace carries the
+#     anchor last, so the file keeps its shape and the button lands between the
+#     preview controls and the editors list. The anchor is verified unique in
+#     upstream 1.7.0.
+#
+# Nothing else in the view changes: the click that opens the read-only preview in
+# the centre pane stays byte for byte what upstream ships.
+BETTER_FILES_REL = Path("mods/better-files/views/viewer.js")
+BETTER_FILES_EDIT_BUTTON = [
+    "      .when(Boolean(file), (el) =>",
+    "        el.child(",
+    "          TextButton({",
+    '            id: "viewer-edit",',
+    '            label: "Edit",',
+    "            onClick: () =>",
+    '              run("tab.new", {',
+    "                space: this.viewerEntry()?.space ?? this.viewerSpace,",
+    '                name: baseName(file.path),',
+    '                mod: "editor-green",',
+    "                props: { file: file.path, on: file.on ?? null },",
+    "              }),",
+    "          }),",
+    "        ),",
+    "      )",
+]
+BETTER_FILES_PATCHES: tuple[HerdrImportPatch
+                            | tuple[str, str, list[str] | str, int, tuple[str, ...]], ...] = (
+    HerdrImportPatch("run import", "run"),
+    ("Edit button",
+     "      .when(editors.length > 0, (el) =>",
+     [*BETTER_FILES_EDIT_BUTTON, "      .when(editors.length > 0, (el) =>"],
+     1,
+     ('id: "viewer-edit",',)),
+)
+
+# The optional third-party mods patched in place: how main() and the `--only`
+# choices see them. `noun` is the wording inside the "not installed" state for a
+# home without the mod -- like the file itself, the panel is optional.
+EXTERNAL_MODS: dict[str, dict[str, object]] = {
+    "github": {"rel": GITHUB_REL, "noun": "panel", "patches": GITHUB_PATCHES},
+    "better-files": {"rel": BETTER_FILES_REL, "noun": "file tree", "patches": BETTER_FILES_PATCHES},
+}
 
 # Bump on every change: a stale copy silently regenerates older clones, which is how
 # the rose and the sort modes disappeared once. Compare it in the header before trusting a run.
-VERSION = "1.20"
+VERSION = "1.23"
 BACKUP_DIR_NAME = "mod-backups"
 # `agents-green.bak-20261115-191951`, the shape an earlier version wrote into mods/.
 BACKUP_RE = re.compile(r"\.bak-\d{8}-\d{6}$")
@@ -1534,6 +1665,125 @@ EMBEDDED_RESOURCES = {
         b"eNpNjbEOwjAMBfd+RZSZIlgZ2UBiQsyV27glorGRkyBB1X/HDQIxvruTPVXG2BdzsDuzXW9Wy4ycyUUFky7dSNCO6BQkyahsLlnPlJrRD5Cy4JL3"
         b"MEYsKnjyIYem00Qgpr/jcL8jCFCHCq0DudnC0xVDQQ8UhzUhU909WxT7e7bYI6a9gKdoTkz8cdk3X33GgdFcDraaqzdGM0BQ"
     ),
+    'mods/editor-green/main.js': (
+        b"eNqtXFtz28iVftevaKM8GSCmoIsdx6Eia2WPPeONL1OSnZktxyWCRFOEBQIcABTFKJzK0z7t09Y+7C/IX9j3/SnzS/bc+gISkpVkXVMjEGic7j59"
+        b"Lt85fRo7O+r9RKtxlmul06wpK5XUKmtqVS4K1STDvioLft6jBjpVWaFmeTKCG3VyCb8XWTNRydbOjhqVxWheVboYLdVookcX6pe//pfKy1GS50vV"
+        b"TKpyfj5RiwrIvNdXzUuiCl2W0BWMYpqMJhn0BtdIrZ5BJyrPLnXNLfh1faVHPTXUo2Rea1WUPPjj718x4ZrHMyiLgUqKlJojtQnMCxrXTZoVMU26"
+        b"0tOygd5gJKrKUngzqc4vcf7DpNaPH8FEm1IlanrR6OmMuymgMVKDBzjiBt7QDVwmjZpequ2xms2Bd4ZD3I+hVkPzC13g06lO6nmlU2LaZF5c1H01"
+        b"GDZlEp42VVacx+OqnD6fJNXzMtVhHMfDJcwsigaqvNTVOC8XNfVfNwkwuSyQTlIsG2DfucpxUD2a/OusmF+pUTKDuakaHsIUaJI1daNg2Hv7T9Qf"
+        b"smcxkEAq35ULaAoLj+MtZ7qABQ6pq4nOcyIKHalpmQLZQqXMhzqZauZ7NS/CKOoLNaUmukqr7WQ2o6bJMC70Qn19HQCBoB+wyG2fV1oXQS+YVeWs"
+        b"DvrXAfIaHu8kw3pnljSTYLX6+v+VXi8oC7iR6sttkTrpAnsh2cmEwyiEX9dWNsPJyF7nIFEwcWo4jQ5UMc9z7EIXDa5wUZOkTIDSqJyCYOiKBUK4"
+        b"i+8CN8dwn7rCQcbqB+SikWoUJJyDUQlkez3B1U8UzgNa6Tztq2Y5w+VEVcUVqufDadY0dAuWEBUaNYjXtRyjfiM1VPHQ8DA5T7KixyvJfaIMysCg"
+        b"k6gHglWk3M2aumY8UyDO2grDRsUH+UA2u1ksMhjLYoI60KgFKFqtG2ZJntQNzQiVkKZ6oWcNvlmDFug0lKWNKz0C9gaRqlE1x5WuJ9QxCmOlcbbE"
+        b"BbZJapRnowsj2n/QS6IO3G2wZzVc8jzK9EB9h3JFClojh6tmhIpsWQACB0JwARTizzXrW1nkSx58rUdNRkyBVcUl0lczuEWrBt0Rd1h6UUz7LSHt"
+        b"q2sVjJoq3wZBVS0BjtG8Bj15XG08rnReJmmgVkKe5hyMpimQUjt8VQVgKWswbiSjuHKwau9OedwJD3s6B94PiemD38MAn8a/B3mdwmI/HfTdnIG9"
+        b"n2lWCVg0mFZAwxNrCyasQHFikgOQo5KFH4VJjzM0QlWVsa4gj4Cb4zJPQfRRDWI1kC7fwq8BdKpZ6EEmqoZ1xNAjUQniAB0HqDB2BTIFlqzSIJDQ"
+        b"A9ro50wtjFQo4yxZyRaTMqepdrA6IgmvjXyTKkzgTo6Ke0wmVIOLSxU4ooY4qnSupyCP8CznGacZWIxmNBFOgF2nXisQIJirYcLoKh6Xo3l9xuRD"
+        b"UK6mAlN+Rnd7LP/LM+iMvFPwgsb6LUkMaXhZnHEHVjFoBjtOTUg2oh67vmqa6xr0csyuisdfaPAloNygQyrkHsgSVLqZV4VdZ5kivUn+KilQgVBV"
+        b"cJCGQ3UUq7c6Q5EX+uhxhxoVEkxidcnIIUEPUYAVIZcFZnypG/B9zqwTbhjIJNFJJ7l6Dgrw4BR1tkGj2MQkqzzHAbIc+ArrRkADCCTFOUOG2bya"
+        b"lTXbxEpvA620tqa2B7KQwUKJ8cJVSpYKRo4WEoapx4AvUsI4xoKcAIFt1Hs03wl63wbIIDfAFCVZDi69j5douonRo3Kep9RgSFMhhx9Osxp9cU/N"
+        b"C7yXDAUGzVCycSB76k32jNobmASGFSx6hK1QKBI0pAS53n54rRAciKEnbWwI3CSos/BfPUKxAd7XDRCkyRWC9UCqjRW3BgQx0kSFP2RFin5mUtZN"
+        b"HcEr9QLWWEgTbkLGGJtjp0kQLIi3sukMbCjYtj9metGDJbpUK7amwflsnm1fZE1w4Fpdno1zfdVTE/n7qgB3KX9OmcssoOYv3WyTRJjl0ySX02tx"
+        b"sbeOPRlLwsCz8bKHkglDKKeIbMnr9FDkTuXSMys9hgVAHa2qpmbobeHGgvhmR0ZyDaNC9m7jP8XkcBVBfMhygHCCoIK+6BxsRH1ATC5KtNkamO8M"
+        b"OAgdipajhbiaDTuuA4quVS92aDF1fMwSOczOzwlqJOKq4D8j5SgnuJ5NWbJAk5SPQdyQf0CvbyCIRAluyVEJ0Z8PwX7F6nk5LyRI+PD+5fYTEs7a"
+        b"6RqZaqTjrws4AxZ5QKoGG9cMIdTj3d2LbdBpMI8NmSuYCcrwaER2l7V3L95Xb57hLMAYXBBLFzRAmtQQGMPGjsZKSCfeAieNgkILoU5eHH9z9vrV"
+        b"m1fv1aHa291/pH5Nf3jlEBRPEfYyQrkJkpDX2iD8/MXb92dvjn8Ewvu7B7Igvg6B5b/UgCX9wINQOmN4lIYLXRU6ZyA/LAnaMJonK1qdz8lCh4Ll"
+        b"kQ+E/CNLgNweGBEYUXh88i2Op6f2ieemMbYlcmhIF/hn/zePDTl21YQdwM4/fLzLD8ayyM5fQ+wHkgsSnSyR2Uiw0EmlHj2hV/oIhUGsGjR6tmu0"
+        b"hKCulwTeYG5odJwpg77NUIh5ZvgLQlfsqYGNaIDFAKKBqyqMZWX6DKZhYnrcQF9NOQc3k24s1Zt3719YKcBJ+kLw4qoBC4uA6Zd//0+eK60/CC/A"
+        b"hvN5cq7Z2SOSIdOrQZdtVAYrbIx0QjILESKsM/p3RmPApTwDJtczCLTQmKA/qG3YG4Kw62YUg1u9pFlnFQF4nBr43i2ew+vjt99+OP72xSlM4HpL"
+        b"qc8AQILPNaCkqbscucvP9ZW5bGp3ZW9O3d2RvSS6ZUG/AN/36NfI/oTHsyX8mi3hUYUvVfj+eQlX5yU9rydwXUMYhhJvr/9sL6HJqMY34f/wYNJM"
+        b"c/iBf/iX/QENpxD/BNMUB5teySXcbkp6B//Ao2VCv/AP/vJ/1D/hD/g/d4udYifydzSb4dVshtcjd3l1Za8nrsnWCmRFhGo8LxhfG+l4Nw5xsSJa"
+        b"GF4uBHeHim7H9SzPmnDn45/+tPNpJ4pn5QzQ69GRCoJIngHolftxU74uwSE/B3sRRgdAj0GbW/+PQPoTvY4SBh5oRUL83hfbpsR0xKjMS/DsAnwo"
+        b"qyFODSMsulY1qBWYb0DsmHogeSXNpug3ES30PXO9BJByRcHDgRoQkTAaqHMKD0llNRjUJhtJ95zAYGUFrJGpKpnO4g1WMtnn9ErYMCdl5nipsMNF"
+        b"WWFEHCOZ3/Qk02Fu7PdIPcFa4p00m/YscdPkUY8oQUitza2H4BPn06GuzI29nnXg5tbjnrpMqgztGt4CG6fPQXMBLBA50PwqAfZQc/JdPfD60PM8"
+        b"MZ1PATQDtBiWYKqTwnUF76/89QPjUoK1G2nGGAZ79L1AdTAGkDhQIZlAMd5072ycTLN8OYgIQn8oUojNMMUzBiRRkwu3qS1cM0x82N4AQUogaeDj"
+        b"xvqg7X8J3YQY9NWt9aE7R7E3CPWXv/h38efcDMifr0BZwdVsQiuHxDtwbY+NKOIakOoxh35IDgIaTtNwfoaa44pB/EmB1uHhIT0eMDZqIZSAMzug"
+        b"Shh8oLfREHyMMCFXU7zwWdIAId7ycDxBdwH7AGTQ8QnojjY5iJ2+g3md0KTDa3IQPcXd9dA98gjVirkLIV3IDyPD6eC9QYqb8QeBKgBrmKi4IQpZ"
+        b"Gz29JVMAi4CZpPYKBAcyjBYH7WgGbjSY8yobzorcv4apHKkBzgivVwMFRjRY3dDJwO8kzopRPk91HQZ/2g2ironD32FWJNWSJmyCJEzjXVDOmMYK"
+        b"ko4CcNu8hDLOyBdJAhypHmU16S4HnpTY8tGGTQmZ3GEr+uCE+XSWINYdcMoIJSprap2Po57BiCZfxtxjTCjhKXQK07OhW2JUhXIsEPCD02FNYPOO"
+        b"rGgP0gBmog3TgMDZ5lmIRYjhUI1YIursz5oxVAv+kFzHmDb9BojZ1CmPn7E+xd4qRD72XfeXSZHVAMRYJKIDjOmT9KWoViJSb17vcAewDN+DewU1"
+        b"KSF0Y1UxnERlwfFwCMhEfa1BA48OD6d5D6Q2YE8RkB1qxk9egnHFtSKRi+JcF+fA46deqGAF75ozHoh0KJ4KerISBEDKbcrIB2jFueuyiMRf4a/b"
+        b"O3OY9O/rbpvZL71yT44Rd6LFmR7ifYsM85WYZph9N3qUmUHt2kapszQ7XvWGvtrqaEEaF7T94rBMlwbCiHrscBjQlEndcFw9AsSE2sTQReJRwNQz"
+        b"2uroFrGXnNp5wxoFwsYz6kkaCVqtfFDHccmh6jRwOCNBUyGTMaJAI9vgUd/a0fvX2N3q/jXRX0meK7U6DMZ8pE1infU2VifahOdg7GrN3pv36BrR"
+        b"lwYtAqgYsADc6bKcV6TZ9eDAGxbxe1uyBZuDustgCI1wMjRDs5bY7EN0h3G2RiOCycmmWzjkez9sDAFc7PY7PeNnQ8Kubkj+79gL8JESmFrSDJLQ"
+        b"S8kO1aWLVhcJO8Okwc3FZq1nZzQ2WX1e6cV6qtCZY2K2IDnx9ZKwHWrZr8Vhd/dmbMbNk8UYGlvaNJK2yYCEJ4YbMZjmXjogAWpRCDaSIZnZy6LI"
+        b"aAD7JfO82ZyyaU7jH7BRYL3n9ANmTpZm6xc9XapBnc1eFdrVF5SWAGA4Jki8VP96ipmyJptSclch5KKxfvXjjyB/P801yG8tu0rg3Zjhe/u/xdyM"
+        b"n+cAetNNq2FMOu/mslH3LEQOmB+BHBP5cPLqOeCAsgBZF/tfado/Dne++ri7/bvj7ZfJ9vjT9f5qB+DaRF+pw6eqa6MYsEStXwEVaBPXeQYU9gBI"
+        b"7D2OIgoSuXdmFcA0kKMPWdE8Oa6qZBnSoMTzUGtkVZhrQB7QePcA/vxe+Y3gzoMHEZP7mH2CRvx0JMM5bsLMj02pIRnsDT4517funr3FI2wZ2BAh"
+        b"sD6ni9s+eIN5emQgema+m4YsSZJ6E//B+TLCBhmPXBE/a85mPdxHkSeN7lgHTnqR9NN+YiLkyOokmFsF20ib6gOztT8AnEYQqWN/nzcb1/b3wWY+"
+        b"p8IBbwOZlYEmR5v7FWr8WJNJxQRCDzOhZuuSM21T0LdsxinVh7xCuINBO6A0/iyXTCrrNFaGfH34NahDmsomDlVJEOLM0pQp4a/PJQWWDKpMeurZ"
+        b"vwGYef7dh7d/oDTr7/b31a/Vw4MN/WnKZ7QcIbsoI7Gb4sLygkKKan8oDrZLcomGk1z14NAbjfXBNEoUYKMgrBtvkmYST7MidK/0WhTVtspYx7ze"
+        b"P3Pvn6F3Iml7/4x6Q7c+fka96dJlUSv1QH3+JIRxijBsqhNhgsjkMAi4Zw8oQUsj17jFEXJ+DZal1pJZvhbYIjUzFP4OeC0HKKcDswtaIjan2gOO"
+        b"YvpqMIPRNmMVfFUHKrj/L8GAFpslVtRolmnaH5GfECqVqRRKWJnZrKxpl9VwqMNlNWIQa7/qJqMcK2WOmnKajaAR7yW/lTIf9FZZcVnmlwiFvqch"
+        b"oUotKc9Qqd9xehuUGJV1Kbl0WxxTo7AvsOqFm1OqGrcqJMs+SmaxeucS4xxqyVwlk779DcPOelRlM5gf7f5iBt9oxPHJt3+0GgEDMhlnZDhzZ0o2"
+        b"xMZMu493dy2U4BmLhqZVOfP48zXXcE1hMH2z4YK+d5xVuAvw7dsPxN9np9/QRqaMHhqk2XisEXjly0h2pxqzwUMZAtp4lBk5SAFUsMZjqCnbDVI3"
+        b"59SKTPSHk1egOqfPT159j9n1AQ/y8P7eAVibbNxsLSY4vY9q+zUIFT8N1KcDlZao4VlxcXifAhi8dC0iDNeGcP9iS+DMfWoAq7/z60iZXvDewYHy"
+        b"7oRpVhHzHKkd00zXyWgrReFC7kFbYtD2SH2VeGPbf7qT6ssdysbAILjNWH31etbdiIZKBB8/erTVTGdAWNbYtI/hbvwj/eOZ6Stg/G93t8Ajrmud"
+        b"+ovRru0UIkUgMZ1tDOqWl77pfInEtUBeTrCSJbiPAw46GmLmnVRTHrkpQ7cQIk3dswMzjQOwUbgPgoaq6/nWOBt0JNAZlf6AluoY9DPksGsdVA1h"
+        b"Uodtz+GBHq6ygwYfP93oIR4/avsHp5uRvB/P5vUkxIaMrrIetvQb+sDjY7CNWwi+5PfUWo2axJCAA7iHT35Ee/t2I2CKFEwsWJlrE4iuCGDzzhJb"
+        b"sdrWbWB2VLaYyOhXnMkZarDquB891Rw1JKaQgnrvylBi/6+zugnhLxq0Vp43JI8ZZzV7TtvkSMklhMEfP0Xk0OJpMgs1ollBe5oxnsnEHIEg4dT6"
+        b"imbXl8wnUNBCAJ7CTJiGVr/6ldIx7bH4XCTPcgMTORkFjl7XYhl7aNdntOFfotvRSdPJhKnGDYETomNm6TICvmBikcwhBBzv3sY8sWy8DD/a3MHR"
+        b"EU3rkyesBe8Lfby29PpeS7VyIizbSAi6OtYlIiS93jOzqAes8nundA4MNaLeWdB1G0bDbRZ7cEBuX7vFaykpS7yysWHGkViqsTiwqqUGclGCZR/N"
+        b"uXoK4uMEFYLEdwCB2YDrlrAaa+Cq0RAftKq7qK5AwIMr+eIMqiPvKtv6Hi3sStwolZTV+px20TGtmyIMDkz9nV9h1buhdowcZet+X+7LZoMUEm3u"
+        b"mNiyt1CufdnhnLoARNNAdgU940bYl0FqcsU5cpzTK8AtV+/GtHHIBrN9ux+07BWSeQrmEPSucYuNdx+ovQi0Du+a1R78vPPLX//GhVqDnweCkbB6"
+        b"Zn3TG7extdvI3tx+t8yA30DufZZTLNtMGD+6mJBKXslC/OyiP2yCHMGHJsFK98Aa4D0Q/aRqaqyrDYOfd7z9gsH9a2y42rl/zQ1pvvvRauAxhcmu"
+        b"Nr0SvooAorWtKy91beiKqXrG23tmgxecJTZuh8UUx78b4oaSFxU3EH/5Ycplks+1sSz0inN6diTcCFghFlZeQh6W1AFaWb7ZV9eccAULiPnJ61Zy"
+        b"duWnXWwOjRC6bG9weTHmaqRuHLMxsVTWsi4nVB6LuJqqs3irgcViQHfCaNCTTSK+nRUZIlkGrabSxRXGgFmfaUGsmATiIuk5bsuOc8BjA+cagXBC"
+        b"vDL43m6FPH/9CgufLqA1+OHVQM1KwP6wEHhsgRQeTG0BHgLmxGLOgx3sDEBe9SBWpyXv9CyS/IKxOjNXnVfJbNKjpIHzMJRuwK1h9DI0Ew/i4zwl"
+        b"AiPVwlp0qiWkcJ59OoU4xH9bZh5IyXjQlxBgKIXixGxbKm62Szt0j0zX97QIVYI1e3qG2qYe+faI+X1oxOipzdN4cuW8ty/H1ACNyN8pkZ6ZGyPP"
+        b"sLBl5e79NNekBOAr6Z0+DxGngBXrENjlfbBo7DJlDlgOydH9qW64fILdSEjUTEgPQ7wXUp/kMPE3/wL33k4YSN/SHyjQIY8rpsgmjNzWyT2eGGh9"
+        b"a/b3/NljLIF+ZZLUhmtwi0k/5WWJqAoU4lHNpKl9kqbS3stD8AA/gjsGqAqxxieECrwkscAEeclMiQdKoAVHxWcocPL4urdu9LO1bMgw5hC95Agq"
+        b"Yce8YIbYtUIadpV4huBqFCw6vIOY1agdnx8QpZL9RUJJQ1Sr87mua9tXmzWcFzHTcvMiZUHG2jtlAU6la35GoIUHMfychpGbLnL3kz9bdxckwXvl"
+        b"4E5j/BKfI+EmQbQ7sFJIky/2Mqtfml/Lb16j2+zq1ldxfDm6ZQyr9d08xvaeigkaZcRrlM3hXos9jK+wW82cygdHgbU1dV1WB6aMkGynVB5g+oCr"
+        b"WiHcXEL0F5aVA5qe2QaciY7HWMuIz0jQLgqmGqjpZQYGRPY4kiZ23hu7ZTuKVTUYU3n+25XDQIOjmEu8TLsD53stknCPPBAiOyVqlGOJoHc6ACvK"
+        b"NE4G664ZN8E8wjMphh5dGTG9nYt8lMNwUnywrTPNaj6dk2ANuhAz4+QNFo/1jrd0nkIYTHxLM4hZmnwZt0yp21TFHRLPKzm+8nRMvhU9L1ucdwVt"
+        b"u3q3Saq4IuWA70jysHVPts7a92Rn29x1NKXIotWaJesQ2VBruQfTa9bvQRCA0MPcdERx2+5U/8TZCDejU/ZVXms6hoAHACi5jrV29swVrlNPdh4y"
+        b"jFERqzAeIESGtRoOChhqXE9CB0/kLIepmDLRHG26xx6vCYZ71fl4bARMAqVoJ1RtBtETnoQrc3iTTtztlOOdZIeN7qq1cIi88RwLH1qDeCs8gxkg"
+        b"yENpxdwANsMJfA9NQ7jpvy4jPtw8UuOcLsNzSyb0Q29htQb8WOn0XYExJXRhef2ea+ps9EruQuKwWoVmq3oC668rcFtUnW1LeGm/EdejZ+iZPWDZ"
+        b"D6UMpK1SdgeiZBW51rdUFByLmlxBYJEsijCpl8UIfiKLjOshl39w4PsiiRAlcjxsBZzJIsmadvDs+Sg+OcB1M7S1a42glgHnZTnrO18sx3Tw3A+O"
+        b"uaqySxk0LZcNX5yrs8MiN8RnsHhQRlt0aFdjzY213jXnnfy3+V77fWNfQyoMiVoD4mMgWHKXNeiX5NQVFimX6bJvgnB+07q5gH4HnqN13pxWS8hG"
+        b"bVe/ki2bLeLzM44GwJ4Dnp8LTyuj5pQEIF2v1XnpCuPRAyF/RRLyEiLAM2fiPdN2hMzQXCzcZfLa6rjZWjTetDXD5lMo70Cn0KjRL3nymqoQQjo/"
+        b"QhUJEZshe5a8LCgykdiRw6DhHCL/2hQy0ISZmld5SrLfXzdyLiAEVb7MynkttlEmIgEkMqtlAXyP+A+xS/wLhfBr/sUBF6/9ulfp8iiudZcH6fI0"
+        b"XV5F8kdU4n2oHjzwvczBly0J5sb90tM28XVtljQVK59fNyucviZA5/PHqUs73UBWzPTYVN0ImWeFQZM/K5PXsUP02eWTavO8s+K2bwZx5GqSJQHm"
+        b"F+PeNKcOtadxu47tYFX3P9mwo0rUvn+iT6J6V/Xsan+2fIuP6yF19z0us4YbplbcDast3V4JP/t0uybuiMv6cYaebSMhATHJi4VswXd/vT7ctQJv"
+        b"qc+4xh4L2WGxfAq5nEBr3eazAP31MwGmwWptik7xKIupbvwn5a9UGsZlwpjZcUapQiq4Vb/JQcIxXArXgWOu20pNEtmSlNsEqO0vjik4TAnN9e1m"
+        b"BMokVfNJ/m3tyD+iemMBCUp5vkISLGzN/DSsw2i0unj0hKJDPihp8QLlNhhn+UrIZEnNNoGWSV3ICcv1vZne+ibLDVs43qaLDwzzBOKxibX0a+zj"
+        b"lwHZLvgbATrtc5mx4aQK/U0h3gcXtsr5QWYkjy3nja6lX9Z7j+4cxZtc+X+YMtE2+zh07dxNFxtubW9Zs84zkwKeg1jLdyICNOb4FYONjUyKV/qt"
+        b"AK5HWLa/mSpvS/MPVD6QeDLNB/H79gsSdNDFfUPigFHgxkcoWHmTIcQ57Y/H2Bf8b3GYzvFgqsthU/dy+oMsPIyBkrAbY6DKmEXGA2Fi3Ct1g3o3"
+        b"1FhST2g45DddFVWGX9TAqBk9t3/wBoOuS6EHeIm/CEJnewspby5l7qSuXPsxJDB+wQWJpnTHzNSNDyMZWM2aoI89kkuVmPYw5aKssCYW2dNSV0+0"
+        b"WxH3PTnxQSmr9QfWedpNF7+JbySqZAFWwsX41ytKjVyv/EaLpGAb/hGax8TtHr4JHnh41P6NHllufdrYe8F9Z4bzkU+ezsceyuHusPUIMyKH0r9J"
+        b"EB/RC0AcAqcaLbw8rtEyLvBGHWccoCww0ygBBN7EGsSUc2uLKMK0uIN+ZiMduzza6KOOWUCi6Cg2UuvhzDY0P8Wwjb9+QPXVFqIz5DPx1frSMp5s"
+        b"Gy0yaZ6vc7FT68MIITnJDMQBO0QqfYlV6gxPPhkUkyyx9H6pkpwQWryOkthObIRktiMblflgDvdF3RmgiVQNA+/4lImMKHCx2yKpCkp9Os/rz3m1"
+        b"6Rvt4HqeWzP1agKDfUQgXtOzyBasO0i64e19dE3sdafF7XcsyDHZz02YAnwuvOfgPEmlwr52pDzgiFUgVCJNoVQTQ9CGZR/YC56UTugwduvIEmcG"
+        b"HTHv1BJVvRubIr3yJzJgcHWRzAC3NrEXXHQczlkLMdonZbpSCHIQ5QuBRzs034g2VHsIfqDgoo5VC1vPwD2hnbjt+FG/jTvNaaS+GbRNdbdOJ/lz"
+        b"x15i/pSK5DjoQI3PkA39eGuq5K1+3HKApa+4i83TLLdmN24PXDbRNANerLuUM6p0vET2MzP+gkWlO8K8dQbwoR+T42lJplcT1mszvr3/sZ4Xq6zw"
+        b"eHWyt9SbdUgUHayKMbIhj7cb0d71gvYXXyD34GndpMBI9AGDekLVbrDa96/5tdUgWg9yO0MWp3cviIEMl3jn0p4rqfijbGj3+HRd3+e/3fN2tBAi"
+        b"seFCeynmGBDeJUExOWViFJhT+rjFb47TrNttk0ARu0cLxyUMHRmNrRuk+LQlwcx+I5D1nPYlnEiua/Q/qxN0bKt9xEj1109A3U1bVuh76NuH1/7C"
+        b"dqVrukI+z53L+agvf+oIq5q+8C0jpVxmtNvzo6De89yw7xNdGt1zhS0vaBOuHd6bj4K1nXd7fbNiXAZrAQKDmRNK9bUyjQB/ZmGDX6YDqN3jbwlE"
+        b"7cIV/qQQxK3456wARA3X54D/fhPFuGFZn2FMhcdCZB1iIJqnYZpd4h5o9mcd/jaKK07Qhg9jeG2IlVjYU+crfj8o+WdEY29PftGboZz2j+RNGn/k"
+        b"5jxMKvN5g82JZDYg5NhrG1oHUTwJH+23e59dhXuPeLJP1icbD8sKuHk2DPfstRka//zi5CizU+tpNizhuZmKyZo75qDNMdDbA3fgKnMq28ytKd3s"
+        b"ag8upllxtgh3MfMA4WnSrDF2v5OxnnsXqn6m7ghrv7wbK/W//6PkDh05w8OabqiOWsdkJJ/npuP3ZwQ0qDzgasa4QddTwS+QO6VGv/z1b0QOQzaE"
+        b"2rcPlGwvly3cvSMIFqnCX0zNWnftNb7nqfMa0faS3v299mBMjZPPQqczYFGc0rhwxTdhznppVLD1yIZ8X7st2DCNfQ9ec/CguGZQshmugxUWQ3oE"
+        b"O1K9bYJ+g1bc52dkj5T7Lp/vX9e0YwLaYQTW0N8MhKgiE8+CTcpF4PhmB2QLDV3x4I0mB18KOkaxbmU+z2v0Ae4GGqPHYJrCvd1OAzNNrkDZHz3e"
+        b"7TaXbb0XGaGDYHY+dnVbqU1J+B36ZdI3ZNeiG6qc78QY7P0fZsyTWxjjzfzR3W3vXVibZtM1xq4b5OA9QE2TG3MfmEVhoi+ubn5eFuNE/qZhRh8o"
+        b"1u5gPq0DfbUqvmGgX/SaW7ebdj42Id+CVW1Dbw17O7d101utVnyEv92ulVLcmA+VSDjlxVc7ZIa+SBzFsDaPdtdMI7PLfQ9it9tCcrMa1ZgvfcPo"
+        b"PcRc0p11XN6zIyMR3e9csVmDsntXtBOcGE1r0apgvpTswuwcZ6x7KqOtEx/7DFqDpGbb968ziKLiWY7aA4vGf5oQNGU2xP8b/AamZzSv6rI6m5VZ"
+        b"C/bBKCaYCTFZNgB5Dd8Bg1AWZ7RNEN6wp9OxE7CxtfNPoxx+zWXyb/T2JsEf3eaGDUZklt2ydPy1qnb3uNfii9i4LJtNmztNRpgzpS9ihtER9JU0"
+        b"eF6eo3l4WtaBn2PFHUp8B8KvX/7jv08p7OKaEgzKWw9P3MOT4OBuMBkHSTh5/8mNOBn53A2Um5uB8m3cQ+P6JSDN9wGR1isK0QbR3V+pVhLN3fYS"
+        b"Qq47hSqd6rpmXTk/2GlYA/ts3Sx6xgiDuHB959HbrbalV8deFSHIO34hUzZ3pBoY883+59OxdJ7KNjmtBKOqba4DSxSp2hR9UU5lc2WJx1mLkXbV"
+        b"I/IREjo+xN+EocI6Cncj3lVaSM7DoUZbqBe1w3y/gM/PKtpvQOgbCxz9bbx1LIsAHl+O18va7M0eP5fylo0CBFsq6W3cyAvRejGl3PfT4VIUt/5J"
+        b"ay5gc0WEPflw6VKZr1jb7/tR6ZuhZT4f3fehbsQfWG59fxpfv+nb07Gh9l3rU9dZ7b7HvfHN6/hOXjDgHMDZGBjlwznjUNB4mm82nE2yNEVJYeeB"
+        b"m3r8CUCrfGI/9sLbTYm56T4i2LIxDy0976PhoVcOaZ97HxEPWx8Rty1u+JD4DVWYZsPo5tfbn67/B4mYz5ffQMClr744jr+bkGfyOAnT+YRDza5H"
+        b"1hNG5rzU/wHEN9Hp"
+    ),
+    'mods/editor-green/mod.json': (
+        b"eNqrVlAqyElMTlWyUlDKy89LVdJRUCrJLMkBC7imZJbkFykp1HIBAOpYC5E="
+    ),
+    'mods/editor-green/index.js': (
+        b"eNqNjsFOAzEMRO/7FaOedlE3EYgTVXvhzokfCBtDXWXtKs5CK9R/J1nBHR8seTx6M97jRSOhf3h0lwF5EUNA5ExT0XzFMUikiKIYx0JWEAwqhFnj"
+        b"kmgLU5QjG0hKvnbeI2mIVjVCsxveyLjy58DiTvbULG2khf4iK8s8Ra6B40cmEt9crxXBEvmT4xIS3jmRwQqn1FrWEi2EM/RL/km9c+3h5pN1PJ81"
+        b"l37j/FrsT98MrkKl7wfsD/i+bUE5a16PDphUTBO5VezXPeyqfs46kZmjC5fnVmGP+113q78fvCJzGw=="
+    ),
 }
 # END GENERATED REFRESH BUNDLE
 
@@ -1830,39 +2080,65 @@ def plan_asset(home: Path, relative: str, *, dry_run: bool, backup: bool, force:
     return result
 
 
-def plan_github(home: Path, *, dry_run: bool) -> dict:
-    """Decide, per patch, what `mods/github/main.js` needs. Writes nothing.
+def plan_external(home: Path, mod: str, *, dry_run: bool) -> dict:
+    """Decide, per patch, what the optional third-party mod's file needs. Writes nothing.
 
-    The same three outcomes `plan_asset` weighs, per patch: the upstream text is
-    there -> it is replaced; the fix is already there (ours, or upstream #6 merged)
-    -> up to date; neither -> the file was restructured and is not ours to guess, so
-    the whole file is left alone and the run reports a warning rather than failing.
-    A missing file is an optional mod, reported as not installed.
+    The one planner behind every EXTERNAL_MODS row (the GitHub panel was the first;
+    `better-files` is the second). The same three outcomes `plan_asset` weighs, per
+    patch: the fix is already there (any marker) -> up to date; the upstream text is
+    there in its expected count -> it is replaced; neither -> the file was
+    restructured and is not ours to guess, so the whole file is left alone and the
+    run reports a warning rather than failing. A missing mod is an optional mod,
+    reported as not installed.
     """
-    target = home / GITHUB_REL
-    result: dict = {"asset": str(GITHUB_REL), "patches": [], "warnings": ()}
+    spec = EXTERNAL_MODS[mod]
+    rel: Path = spec["rel"]
+    patches = spec["patches"]
+    target = home / rel
+    result: dict = {"asset": str(rel), "patches": [], "warnings": ()}
     if target.is_symlink():
         raise Refused(f"{target} is a link; not deciding what it points at")
     if not target.exists():
-        result.update(kind="absent", state="not installed (the panel is optional; nothing to do)")
+        result.update(kind="absent",
+                      state=f"not installed (the {spec['noun']} is optional; nothing to do)")
         return result
     if not (target.is_file() and S_ISREG(target.stat().st_mode)):
         raise Refused(f"{target} is not a regular file")
     text = read_raw(target)
+    eol = "\r\n" if "\r\n" in text else "\n"
     changed: list[str] = []
     unknown: list[str] = []
-    for name, search, replace, markers in GITHUB_PATCHES:
-        if search in text:
-            text = text.replace(search, replace)
+    for patch in patches:
+        if isinstance(patch, HerdrImportPatch):
+            text, outcome = herdr_import_add(text, patch.import_name)
+            if outcome == "already":
+                result["patches"].append((patch.name, "already there"))
+            elif outcome == "added":
+                changed.append(patch.name)
+                result["patches"].append((patch.name, "would apply" if dry_run else "applied"))
+            else:
+                unknown.append(patch.name)
+                result["patches"].append((patch.name, "shape changed"))
+            continue
+        name, search, replace, expected, markers = patch
+        if any(marker in text for marker in markers):
+            result["patches"].append((name, "already there"))
+            continue
+        search = _text(search, eol)
+        found = text.count(search)
+        if expected == ANY:
+            applicable = found > 0
+        else:
+            applicable = found == expected
+        if applicable:
+            text = text.replace(search, _text(replace, eol))
             changed.append(name)
             result["patches"].append((name, "would apply" if dry_run else "applied"))
-        elif any(marker in text for marker in markers):
-            result["patches"].append((name, "already there"))
         else:
             unknown.append(name)
             result["patches"].append((name, "shape changed"))
     result["warnings"] = tuple(
-        f"patch {name!r} no longer matches {GITHUB_REL} (upstream changed its shape); "
+        f"patch {name!r} no longer matches {rel} (upstream changed its shape); "
         "the file is left alone and nothing was written"
         for name in unknown)
     if unknown:
@@ -1873,7 +2149,7 @@ def plan_github(home: Path, *, dry_run: bool) -> dict:
         return result
     ok, how = syntax_ok(text)
     if not ok:
-        raise Refused(f"patched main.js does not parse ({how}); nothing was written")
+        raise Refused(f"the patched {target.name} does not parse ({how}); nothing was written")
     result["data"] = text.encode("utf-8")
     result.update(kind="patch",
                   state="would patch · previous kept in " + BACKUP_DIR_NAME + "/"
@@ -2017,7 +2293,7 @@ def check_layout(home: Path, installed: bool = False) -> list[str]:
 
 def main() -> int:
     home_default = os.environ.get("HERDR_APP_HOME") or str(Path.home() / ".config" / "herdr-app")
-    parser = argparse.ArgumentParser(description="Re-clone and re-patch the Herdr sidebar mods, and install the bundled layout, themes and settings.")
+    parser = argparse.ArgumentParser(description="Re-clone and re-patch the Herdr sidebar mods, and install the bundled layout, themes, settings and editor mod.")
     parser.add_argument("--home", default=home_default, help=f"Herdr app home (default: {home_default})")
     parser.add_argument("--dry-run", action="store_true", help="report what would change, write nothing")
     parser.add_argument("--no-backup", action="store_true", help="do not keep the previous clone, asset or patched file")
@@ -2025,16 +2301,28 @@ def main() -> int:
                         "(their previous file moves into mod-backups/ first; hand edits are never "
                         "overwritten without it)")
     parser.add_argument("--no-color", action="store_true", help="plain text (also honours NO_COLOR and pipes)")
-    parser.add_argument("--only", action="append", choices=sorted({*RULES, *CANONICAL_MODS, *ASSET_GROUPS, "github"}),
-                        help="refresh just this mod or asset group (layout, themes, settings); "
-                        "github re-applies the two patches to the downloaded panel (repeatable)")
+    parser.add_argument("--only", action="append", choices=sorted({*RULES, *CANONICAL_MODS, *ASSET_GROUPS, *EXTERNAL_MODS}),
+                        help="refresh just this mod or asset group (layout, themes, settings, editor); "
+                        "github re-applies the two patches to the downloaded panel and better-files adds "
+                        "its Edit button (repeatable)")
     args = parser.parse_args()
 
     global COLOR
     COLOR = not args.no_color and not os.environ.get("NO_COLOR") and sys.stdout.isatty()
 
     home = Path(args.home).expanduser()
-    if (home / "mods").is_symlink() or not (home / "mods").is_dir():
+    if args.only:
+        names = list(dict.fromkeys(args.only))
+    else:
+        names = [*RULES, *CANONICAL_MODS, *ASSET_GROUPS, *EXTERNAL_MODS]
+    external_names = [name for name in names if name in EXTERNAL_MODS]
+    mod_names = [name for name in names if name not in ASSET_GROUPS and name not in EXTERNAL_MODS]
+    want_github = "github" in names
+    # The clones re-patch the mods Herdr keeps in mods/, and the optional external
+    # patches run there too; so that directory must be there for them. A run that only
+    # asks for bundled asset groups (layout, themes, settings, editor) works on a clean
+    # home too: nothing is cloned, and install_assets creates mods/editor-green/ itself.
+    if (mod_names or external_names) and ((home / "mods").is_symlink() or not (home / "mods").is_dir()):
         print(f"{red('error')} {home / 'mods'} not found. Pass --home with the Herdr app home.", file=sys.stderr)
         return 2
 
@@ -2042,14 +2330,12 @@ def main() -> int:
     print(f"{bold('herdr mod refresh')} {dim('v' + VERSION)}")
     print(field("home", str(home)))
     print(field("script", f"{total} rules \u00b7 {len(ASSETS)} bundled assets \u00b7 "
-                          f"{', '.join(sorted(set(RULES) | CANONICAL_MODS))}"))
+                          f"{', '.join(sorted(set(RULES) | CANONICAL_MODS))} \u00b7 "
+                          f"external patches {', '.join(sorted(EXTERNAL_MODS))}"))
     if args.dry_run:
         print(field("mode", yellow("dry run \u2014 nothing will be written")))
     print()
 
-    names = list(dict.fromkeys([*RULES, *CANONICAL_MODS, *ASSET_GROUPS, "github"] if not args.only else args.only))
-    mod_names = [name for name in names if name not in ASSET_GROUPS and name != "github"]
-    want_github = "github" in names
     asset_rels = list(dict.fromkeys(rel for group in names if group in ASSET_GROUPS
                                     for rel in ASSET_GROUPS[group]))
     plans: list = []
@@ -2070,16 +2356,26 @@ def main() -> int:
         except (Refused, OSError) as exc:
             failures.append(("transaction", str(exc)))
 
-    github_plans: list = []
-    if want_github:
+    # The optional third-party mods, in place on their installed files: like the
+    # bundled assets these are single-file atomics, independent of the clone
+    # transaction -- a refused clone does not leave them unwritten, only a failure
+    # here stops theirs.
+    external_plans: list[tuple[str, dict]] = []
+    external_warnings: list[tuple[str, str]] = []
+    for name in external_names:
+        rel = str(EXTERNAL_MODS[name]["rel"])
         try:
-            github_plans.append(plan_github(home, dry_run=args.dry_run))
+            plan = plan_external(home, name, dry_run=args.dry_run)
+            external_plans.append((name, plan))
+            external_warnings.extend((rel, w) for w in plan.get("warnings", ()))
+            # Same guard as the clones: if any clone refused, the home is left as it
+            # was instead of half-updated. A single patch on its own (--only) still
+            # installs, because then no clone can fail.
             if not failures and not args.dry_run:
-                preflight_asset_backups(home, github_plans, backup=not args.no_backup)
-                install_assets(home, github_plans, backup=not args.no_backup)
+                preflight_asset_backups(home, [plan], backup=not args.no_backup)
+                install_assets(home, [plan], backup=not args.no_backup)
         except (Refused, OSError) as exc:
-            failures.append((str(GITHUB_REL), str(exc)))
-    github_warnings = [(str(GITHUB_REL), w) for plan in github_plans for w in plan.get("warnings", ())]
+            failures.append((rel, str(exc)))
 
     asset_plans: list = []
     asset_failures: list[tuple[str, str]] = []
@@ -2108,13 +2404,13 @@ def main() -> int:
 
     for r in results:
         show_mod(r)
-    for r in github_plans:
+    for _name, r in external_plans:
         show_asset(r)
     for r in asset_plans:
         show_asset(r)
     for name, message in failures + asset_failures:
         show_failure(name, message)
-    for name, message in github_warnings:
+    for name, message in external_warnings:
         show_warning(name, message)
 
     layout_installed = any(plan["asset"] == ASSET_GROUPS["layout"][0] and plan["kind"] == "create"
@@ -2142,14 +2438,15 @@ def main() -> int:
                 f"up to date {asset_kinds.count('same')} · " \
                 f"{red('not replaced ' + str(len(asset_failures))) if asset_failures else dim('not replaced 0')}"
         print(f"    {(red if asset_failures else cyan)('assets'.ljust(15))} {str(len(asset_rels)).ljust(2)} {label}")
-    if github_plans:
-        kind = github_plans[0]["kind"]
-        word = {"patch": "patched" if not args.dry_run else "would patch",
-                "same": "up to date", "absent": "not installed",
-                "unknown": "left as is"}[kind]
-        mark = yellow if kind in ("unknown",) else cyan
-        print(f"    {mark('github'.ljust(15))} {word.ljust(15)} {len(github_plans[0]['patches'])} patches · "
-              f"{len(github_warnings)} warning(s)")
+    if external_plans:
+        for name, plan in external_plans:
+            kind = plan["kind"]
+            word = {"patch": "patched" if not args.dry_run else "would patch",
+                    "same": "up to date", "absent": "not installed",
+                    "unknown": "left as is"}[kind]
+            mark = yellow if kind == "unknown" else cyan
+            print(f"    {mark(name.ljust(15))} {word.ljust(15)} {len(plan['patches'])} patches · "
+                  f"{len(plan['warnings'])} warning(s)")
     print()
     print(f"  {dim('next')} herdr-app check <home>/mods/<name>{CLONE_SUFFIX} {dim(chr(183))} Herdr hot-reloads mods, no restart")
     return 1 if failures or asset_failures else 0

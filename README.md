@@ -67,20 +67,24 @@ El panel de GitHub (`herdr-github`, MIT) trae issues, pull requests, CI, milesto
 
 `refresh-mod-clones.py` le aplica dos parches locales a `mods/github/main.js` —uno arregla el remoto en spaces de otra máquina, el otro evita pisar claves de `localStorage`— y los conserva entre corridas. Si el mod no está, lo reporta y sigue; si el upstream cambió de forma, avisa y no toca el archivo.
 
+Al árbol de archivos (`better-files`) le pasa lo mismo, con un solo parche: **clic en el árbol = vista previa de sólo lectura** en el panel central, tal como viene de upstream, y sobre esa barra un botón **Edit** que abre el mismo archivo en el mod del editor (`editor-green`) en una pestaña nueva, en la máquina donde vive el archivo. Lo añade `refresh-mod-clones.py` —en la corrida normal, o con `--only better-files`— sobre `mods/better-files/views/viewer.js`: idempotente (si ya está, «up to date» y no escribe), con copia previa en `mod-backups/` y verificación con `node --check`. Si `better-files` no está instalado, lo reporta como opcional y la corrida sigue con código 0; si el upstream cambió de forma, avisa y deja el archivo solo — el árbol sigue funcionando, sólo falta el botón.
+
 ## `refresh-mod-clones.py`
 
 Es un solo archivo, con todo lo necesario adentro: puedes copiarlo solo a otra máquina. Hace tres cosas:
 
 1. Clona los mods base de Herdr en sus versiones `-green` y les aplica las personalizaciones (colores, el logo, el modo `Zones`, el botón GitHub).
-2. Re-aplica los parches del panel de GitHub si está instalado.
-3. Instala el layout, los dos temas y `settings.json` cuando faltan. Si el archivo ya existe y difiere, lo reporta y no lo pisa: solo `--force` lo reemplaza, y guarda la copia previa en `mod-backups/`.
+2. Re-aplica los parches de los mods de terceros instalados: `github`, y en `better-files` el botón **Edit** del visor.
+3. Instala el layout, los dos temas, `settings.json` y el mod del editor cuando faltan. Si el archivo ya existe y difiere, lo reporta y no lo pisa: solo `--force` lo reemplaza, y guarda la copia previa en `mod-backups/`.
 
 ```sh
 python3 refresh-mod-clones.py --dry-run            # no escribe nada
 python3 refresh-mod-clones.py                      # todo
 python3 refresh-mod-clones.py --only agents        # un mod (agents, spaces, tabs, workspace-chrome, workspace-status)
-python3 refresh-mod-clones.py --only themes        # un grupo (layout, themes, settings)
+python3 refresh-mod-clones.py --only themes        # un grupo (layout, themes, settings, editor)
+python3 refresh-mod-clones.py --only editor        # sólo el mod del editor; funciona en un home limpio
 python3 refresh-mod-clones.py --only github        # solo los parches del panel
+python3 refresh-mod-clones.py --only better-files  # solo el botón Edit del árbol de archivos
 ```
 
 Desde WSL con Herdr en Windows:
@@ -90,6 +94,46 @@ python3 refresh-mod-clones.py --home "/mnt/c/Users/<USER_NAME>/.config/herdr-app
 ```
 
 **Ojo:** el refresco no instala el fondo Matrix (`backgrounds/matrix-rain.png`) ni los mods de terceros. Esos van copiados a mano, como en los pasos de arriba.
+
+## El editor de archivos (`editor-green`)
+
+Mod propio, incluido en el bundle del instalador: abre **un archivo por pestaña** con el editor
+nativo de Herdr, marca los cambios sin guardar y guarda con `Ctrl/Cmd+S`, tanto en esta
+computadora como en la del space. `refresh-mod-clones.py` lo instala junto a los temas y el
+layout (la corrida normal, o `--only editor`, incluso en un home sin `mods/`); si el archivo ya
+está y lo editaste a mano, lo reporta y no lo pisa sin `--force`. `main.test.mjs` nunca sale
+del repo.
+
+Se abre una pestaña así —desde la shell o desde un mod con `run()`—, o con el botón **Edit** de la barra del visor de `better-files` (lo añade `refresh-mod-clones.py`; el clic en el árbol sigue abriendo la vista previa de sólo lectura):
+
+```sh
+herdr-app do tab.new '{"mod":"editor-green","props":{"file":"/abs/path"}}'
+herdr-app do tab.new '{"mod":"editor-green","props":{"file":"/abs/path","on":"dev-machine"}}'
+```
+
+`on` es una máquina de `hc machine ls`; sin él, el archivo es local. **Sin props** el mod
+muestra un campo de ruta para escribir una y abrir su pestaña con Enter. La pestaña se cierra
+como cualquier otra.
+
+Las teclas del mod **llegan sólo desde el `keys.json` de la app**: un mod no auto-registra
+atajos, y ese archivo es de la persona, así que el instalador no lo crea, ni lo edita, ni lo
+fusiona. Agrega a mano esta sección:
+
+```json
+"mod:editor-green": { "ctrl-s": "editor-green.save", "ctrl-r": "editor-green.reload", "cmd-s": "editor-green.save", "cmd-r": "editor-green.reload" }
+```
+
+`save`/`reload` los normaliza el mod, así que también sirven `editor.save` o
+`editor-green.save` si la app deletrea la acción así. `Ctrl/Cmd+R` descarta los cambios sin
+guardar y relee el archivo.
+
+Límites del guardado: **local** pasa por `writeTextFile(path, text, expected)`, que compara
+`expected` con el texto actual antes de escribir — si el archivo cambió por fuera, la guarda
+se niega con aviso y no toca nada. **Remoto** re-lee y compara en la otra máquina y escribe
+por base64 a un temporal que `mv -f` reemplaza en un rename atómico que conserva el modo del
+archivo. El límite de lectura es **1 MiB en bytes**: lo que exceda abre sólo lectura. La
+**guarda remota** lleva el texto en `argv`, y su techo es **360 KiB de UTF-8** por guardado.
+Un archivo binario queda **sólo lectura**. Las teclas, de nuevo, sólo llegan de `keys.json`.
 
 ## Ajustar el fondo
 

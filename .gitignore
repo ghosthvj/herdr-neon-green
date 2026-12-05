@@ -18,3 +18,5 @@ design/
 # Third-party mods downloaded from their own repo, never vendored here.
 mods/github/
 mods/git/
+mods/better-files/
+mods/better-changes/

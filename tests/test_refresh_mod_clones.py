@@ -400,6 +400,123 @@ class RefreshAssets(unittest.TestCase):
         self.assertFalse((self.home / 'layouts/my-green.json').exists())
 
 
+class RefreshEditorAsset(unittest.TestCase):
+    """The editor mod is ours, not a clone: it ships in the bundle and installs
+    like any other bundled asset, on a home that has no mods/ directory yet.
+
+    The three files install at their relative paths; main.test.mjs never
+    leaves the checkout. Hand edits are reported and replaced only with --force.
+    """
+
+    root = Path(__file__).resolve().parents[1]
+    editor = ('mods/editor-green/main.js', 'mods/editor-green/mod.json', 'mods/editor-green/index.js')
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)  # no mods/: --only editor must work without it
+        self.rules = {'tabs': [('const old = 1;', 'const updated = 1;', 1)]}
+
+    def put(self, relative, data):
+        file = self.home / relative
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(data)
+        return file
+
+    def snapshot(self):
+        return {str(p.relative_to(self.home)): p.read_bytes() if p.is_file() else None
+                for p in self.home.rglob('*')}
+
+    def call(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(refresh, 'RULES', self.rules), patch.object(refresh, 'SIZE_MODS', set()), \
+             patch.object(refresh, 'EXTRA_FILES', {}), patch.object(refresh, 'CANONICAL_MODS', set()), \
+             patch.object(sys, 'argv', ['refresh', '--home', str(self.home), '--no-color', *args]), \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = refresh.main()
+        return code, out.getvalue(), err.getvalue()
+
+    def backup_names(self):
+        return sorted(p.name for p in (self.home / 'mod-backups').iterdir()) if (self.home / 'mod-backups').exists() else []
+
+    def test_only_editor_creates_the_three_files_byte_equal_on_a_home_without_mods(self):
+        before = self.snapshot()
+        self.assertEqual(before, {}, 'the throwaway home starts empty')
+        code, out, err = self.call('--only', 'editor')
+        self.assertEqual((code, err), (0, ''), out)
+        for relative in self.editor:
+            self.assertEqual((self.home / relative).read_bytes(), refresh.embedded_resource(relative), relative)
+            self.assertIn(relative, out)
+        self.assertIn('created', out)
+
+    def test_main_test_mjs_is_never_installed(self):
+        code, out, err = self.call('--only', 'editor')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertFalse((self.home / 'mods/editor-green/main.test.mjs').exists())
+        # One already in the home is the person's: untouched by the installer.
+        test = self.put('mods/editor-green/main.test.mjs', b'// hand kept\n')
+        before = self.snapshot()
+        code, out, err = self.call('--only', 'editor')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertEqual(test.read_bytes(), b'// hand kept\n')
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_second_run_reports_up_to_date_and_writes_nothing(self):
+        self.assertEqual(self.call('--only', 'editor')[0], 0)
+        before = self.snapshot()
+        code, out, err = self.call('--only', 'editor')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('already matches', out)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.backup_names(), [])
+
+    def test_a_hand_edited_main_js_is_reported_and_left_alone(self):
+        self.assertEqual(self.call('--only', 'editor')[0], 0)
+        edited = self.put('mods/editor-green/main.js', b'// hand edited\n')
+        before = self.snapshot()
+        code, out, err = self.call('--only', 'editor')
+        self.assertEqual((code, err), (1, ''), out)
+        self.assertIn('mods/editor-green/main.js', out)
+        self.assertIn('--force', out)
+        self.assertEqual(edited.read_bytes(), b'// hand edited\n')
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.backup_names(), [])
+        # --dry-run reports the same refusal without touching anything at all.
+        code, out, err = self.call('--only', 'editor', '--dry-run')
+        self.assertEqual((code, err), (1, ''), out)
+        self.assertIn('--force', out)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_force_replaces_the_hand_edit_and_keeps_it_in_mod_backups(self):
+        self.assertEqual(self.call('--only', 'editor')[0], 0)
+        self.put('mods/editor-green/main.js', b'// hand edited\n')
+        code, out, err = self.call('--only', 'editor', '--force')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertEqual((self.home / 'mods/editor-green/main.js').read_bytes(),
+                         refresh.embedded_resource('mods/editor-green/main.js'))
+        backs = list((self.home / 'mod-backups').glob('main.js.bak-*'))
+        self.assertEqual([p.read_bytes() for p in backs], [b'// hand edited\n'])
+        self.assertIn('previous kept as mod-backups/', out.replace('\\', '/'))
+        # Everything identical again, so a plain rerun settles with no writes.
+        before = self.snapshot()
+        code, out, err = self.call('--only', 'editor')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('already matches', out)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_the_only_choices_advertise_the_editor_group(self):
+        import subprocess
+
+        result = subprocess.run([sys.executable, '-B', str(self.root / 'refresh-mod-clones.py'), '--help'],
+                                capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
+        flat = ' '.join(result.stdout.split())
+        self.assertIn('--only {agents,better-files,editor,github,layout,settings,spaces,'
+                      'tabs,themes,workspace-chrome,workspace-status}', flat)
+        self.assertIn('asset group (layout, themes, settings, editor)', flat)
+        self.assertIn('install the bundled layout, themes, settings and editor mod', flat)
+
+
 class RefreshGithubPatches(unittest.TestCase):
     """The external mods/github/main.js gets the two local fixes in place, idempotently."""
 
@@ -554,6 +671,267 @@ class RefreshGithubPatches(unittest.TestCase):
         self.assertEqual((code, err), (0, ''), out)
         self.assertIn('mods/github/main.js', out)
         self.assertIn('remembered("github.repos")', (self.home / 'mods/github/main.js').read_bytes().decode('utf-8'))
+
+    def test_a_refused_clone_leaves_the_external_patches_alone(self):
+        # A refusal means the home is left as it was: the third-party patches ride the
+        # same transaction, so nothing is half-updated. `--only better-files` still
+        # installs on its own, because then no clone can fail.
+        (self.home / 'mods/tabs/main.js').write_bytes(b'drifted upstream, no anchor\n')
+        self.put('mods/github/main.js', self.upstream)
+        before = (self.home / 'mods/github/main.js').read_bytes()
+        code, out, err = self.call()
+        self.assertEqual((code, err), (1, ''), out)
+        self.assertIn('refused', out)
+        self.assertEqual((self.home / 'mods/github/main.js').read_bytes(), before)
+
+
+class RefreshBetterFilesPatches(unittest.TestCase):
+    """The downloaded better-files tree gets its Edit button in place, idempotently.
+
+    The fixtures are excerpts of upstream (munza/herdr-mods, Apache-2.0):
+    only the anchor regions refresh-mod-clones.py touches, nothing vendored.
+    The click that opens the read-only preview in the centre pane stays exactly
+    as it is; the patch adds only the Edit button that opens editor-green, and
+    the `run` name the button needs joins the herdr import — version
+    independently: whatever list of names the installed file already imports,
+    `run` lands in it sorted, because an exact name list is a version trap (the
+    user's 1.5.1 install imports a different set than upstream 1.7.0 did).
+    """
+
+    root = Path(__file__).resolve().parents[1]
+    fixture = root / 'tests/fixtures/better-files/viewer.excerpt.js'
+    fixture_1_5_1 = root / 'tests/fixtures/better-files/viewer-1.5.1.excerpt.js'
+    anchor = '      .when(editors.length > 0, (el) =>'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.upstream = cls.fixture.read_bytes()
+        cls.upstream_1_5_1 = cls.fixture_1_5_1.read_bytes()
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.mods = self.home / 'mods'
+        self.mods.mkdir()
+        self.rules = {'tabs': [('const old = 1;', 'const updated = 1;', 1)]}
+        for name in self.rules:
+            (self.mods / name).mkdir()
+            (self.mods / name / 'main.js').write_bytes(b'const old = 1;\r\n')
+        self.put('installed.json', b'{"preserve":true}\n')
+
+    def put(self, relative, data):
+        file = self.home / relative
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(data)
+        return file
+
+    def snapshot(self):
+        return {str(p.relative_to(self.home)): p.read_bytes() if p.is_file() else None
+                for p in self.home.rglob('*')}
+
+    def call(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(refresh, 'RULES', self.rules), patch.object(refresh, 'SIZE_MODS', set()), \
+             patch.object(refresh, 'EXTRA_FILES', {}), patch.object(refresh, 'CANONICAL_MODS', set()), \
+             patch.object(sys, 'argv', ['refresh', '--home', str(self.home), '--no-color', *args]), \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = refresh.main()
+        return code, out.getvalue(), err.getvalue()
+
+    def backup_names(self):
+        return sorted(p.name for p in (self.home / 'mod-backups').iterdir()) if (self.home / 'mod-backups').exists() else []
+
+    def test_a_pristine_viewer_is_patched_once_and_the_preview_stays(self):
+        viewer = self.put('mods/better-files/views/viewer.js', self.upstream)
+        code, out, err = self.call('--only', 'better-files')
+        self.assertEqual((code, err), (0, ''), out)
+        text = viewer.read_bytes().decode('utf-8')
+        self.assertIn('readTextFile, run, setShared, shared, theme, window } from "herdr";', text)
+        self.assertNotIn('readTextFile, setShared, shared, theme, window } from "herdr";', text)
+        self.assertEqual(self.anchor in text, True)
+        self.assertEqual(text.count(self.anchor), 1)  # the original anchor, still exactly once
+        self.assertIn('id: "viewer-edit",', text)
+        self.assertIn('mod: "editor-green",', text)
+        # The click handler that opens the read-only preview is byte for byte upstream's.
+        self.assertIn('run("files.preview", { path: file.path })', text)
+        # The button goes before the preview bar's editors list, not inside it.
+        self.assertLess(text.index('id: "viewer-edit",'), text.rindex(self.anchor))
+        self.assertIn('patched', out)
+        self.assertIn('previous kept as mod-backups/', out.replace('\\', '/'))
+        self.assertIn('mods/better-files/views/viewer.js', out)
+        backups = [n for n in self.backup_names() if n.startswith('viewer.js.bak-')]
+        self.assertEqual(backups[0] and (self.home / 'mod-backups' / backups[0]).read_bytes(), self.upstream)
+
+    def test_a_second_run_reports_up_to_date_and_writes_nothing(self):
+        viewer = self.put('mods/better-files/views/viewer.js', self.upstream)
+        self.assertEqual(self.call('--only', 'better-files')[0], 0)
+        patched = viewer.read_bytes()
+        inode = viewer.stat().st_ino
+        before = self.snapshot()
+        code, out, err = self.call('--only', 'better-files')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('up to date', out)
+        self.assertNotIn('patched\n', out)
+        self.assertEqual(viewer.stat().st_ino, inode)
+        self.assertEqual(viewer.read_bytes(), patched)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_not_installed_better_files_is_optional_and_keeps_exit_0(self):
+        before = self.snapshot()
+        code, out, err = self.call('--only', 'better-files')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('not installed', out)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_viewer_with_the_1_5_1_import_shape_patches_too(self):
+        # The user's install (better-files 1.5.1) imports a different set of names
+        # than upstream 1.7.0, which is exactly why the old exact-name-list rule
+        # refused their file: `run` must join whatever list the file already has.
+        viewer = self.put('mods/better-files/views/viewer.js', self.upstream_1_5_1)
+        code, out, err = self.call('--only', 'better-files')
+        self.assertEqual((code, err), (0, ''), out)
+        text = viewer.read_bytes().decode('utf-8')
+        self.assertIn('appHome, exec, focused, layout, panes, readTextFile, run, '
+                      'setShared, shared, theme } from "herdr";', text)
+        self.assertNotIn('appHome, exec, focused, layout, panes, readTextFile, '
+                         'setShared, shared, theme } from "herdr";', text)
+        self.assertEqual(self.anchor in text, True)
+        self.assertEqual(text.count(self.anchor), 1)  # the original anchor, still exactly once
+        self.assertIn('id: "viewer-edit",', text)
+        # The button goes before the preview bar's editors list, not inside it.
+        self.assertLess(text.index('id: "viewer-edit",'), text.rindex(self.anchor))
+        self.assertIn('patched', out)
+
+    def test_a_second_run_on_the_1_5_1_shape_reports_already_there_and_writes_nothing(self):
+        viewer = self.put('mods/better-files/views/viewer.js', self.upstream_1_5_1)
+        self.assertEqual(self.call('--only', 'better-files')[0], 0)
+        patched = viewer.read_bytes()
+        before = self.snapshot()
+        code, out, err = self.call('--only', 'better-files')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('run import', out)
+        self.assertIn('already there', out)
+        self.assertIn('up to date', out)
+        self.assertNotIn('patched\n', out)
+        self.assertEqual(viewer.read_bytes(), patched)  # byte-identical
+        self.assertEqual(self.snapshot(), before)
+
+    def test_an_import_that_already_has_run_reports_already_there_and_leaves_the_line_alone(self):
+        # A file patched on a previous install (or by hand): `run` is already in
+        # the import list, so the import rule reports it instead of sorting the
+        # same list again; only the button patch still has something to do.
+        already = self.upstream_1_5_1.replace(
+            b'import { appHome, exec, focused, layout, panes, readTextFile, setShared, shared, theme } from "herdr";',
+            b'import { appHome, exec, focused, layout, panes, readTextFile, run, setShared, shared, theme } from "herdr";')
+        self.assertNotEqual(already, self.upstream_1_5_1)
+        viewer = self.put('mods/better-files/views/viewer.js', already)
+        code, out, err = self.call('--only', 'better-files')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('already there', out)
+        text = viewer.read_bytes().decode('utf-8')
+        self.assertIn('appHome, exec, focused, layout, panes, readTextFile, run, '
+                      'setShared, shared, theme } from "herdr";', text)  # untouched
+        self.assertIn('id: "viewer-edit",', text)  # the button still applies
+
+    def test_a_crlf_viewer_adds_run_and_keeps_its_line_endings(self):
+        crlf = self.upstream_1_5_1.replace(b'\n', b'\r\n')
+        viewer = self.put('mods/better-files/views/viewer.js', crlf)
+        code, out, err = self.call('--only', 'better-files')
+        self.assertEqual((code, err), (0, ''), out)
+        data = viewer.read_bytes()
+        self.assertNotIn(b'\n', data.replace(b'\r\n', b''))  # nothing turned the file into LF
+        self.assertIn(b'panes, readTextFile, run, setShared, shared, theme } from "herdr";\r\n', data)
+
+    def test_a_viewer_without_a_herdr_import_warns_and_stays_byte_identical(self):
+        # A shape the script does not know: no `import { … } from "herdr";` line
+        # to add `run` to. The file is left alone, the rule is named and the run
+        # keeps exit 0, because the mod is optional.
+        stripped = self.upstream_1_5_1.replace(
+            b'import { appHome, exec, focused, layout, panes, readTextFile, setShared, shared, theme } from "herdr";\n',
+            b'')
+        self.assertNotEqual(stripped, self.upstream_1_5_1)
+        viewer = self.put('mods/better-files/views/viewer.js', stripped)
+        before = self.snapshot()
+        code, out, err = self.call('--only', 'better-files')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn("patch 'run import' no longer matches", out)
+        self.assertIn('left as is', out)
+        self.assertEqual(viewer.read_bytes(), stripped)  # byte-identical: nothing written
+        self.assertEqual(self.backup_names(), [])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_changed_anchor_warns_and_leaves_the_file_byte_identical(self):
+        # Upstream restructured the action bar: the anchor is gone. The file is
+        # not ours to guess, so nothing is written and the run keeps exit 0.
+        tampered = self.upstream.replace(b'.when(editors.length > 0, (el) =>',
+                                         b'.when(editors.length, (el) =>')
+        self.assertNotEqual(tampered, self.upstream)
+        viewer = self.put('mods/better-files/views/viewer.js', tampered)
+        before = self.snapshot()
+        code, out, err = self.call('--only', 'better-files')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('warning', out)
+        self.assertIn("patch 'Edit button' no longer matches", out)
+        self.assertIn('left as is', out)
+        self.assertEqual(viewer.read_bytes(), tampered)  # byte-identical: not even the import got patched
+        self.assertEqual(self.backup_names(), [])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_only_better_files_leaves_the_clones_alone(self):
+        self.put('mods/tabs-green/main.js', b'const updated = 1;\r\n')
+        self.put('mods/better-files/views/viewer.js', self.upstream)
+        code, out, err = self.call('--only', 'better-files')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('readTextFile, run, setShared',
+                      (self.home / 'mods/better-files/views/viewer.js').read_bytes().decode('utf-8'))
+        self.assertNotIn('run', (self.home / 'mods/tabs-green/main.js').read_bytes().decode('utf-8'))
+        self.assertEqual((self.home / 'mods/tabs-green/main.js').read_bytes(), b'const updated = 1;\r\n')
+
+    def test_a_plain_run_applies_it_too(self):
+        self.put('mods/better-files/views/viewer.js', self.upstream)
+        code, out, err = self.call()
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('mods/better-files/views/viewer.js', out)
+        self.assertIn('readTextFile, run, setShared',
+                      (self.home / 'mods/better-files/views/viewer.js').read_bytes().decode('utf-8'))
+
+    def test_a_plain_run_defers_the_patch_when_a_clone_refused(self):
+        # The refusal means "leave the home as it was"; the third-party patch is part of
+        # the same run, so it waits. `--only better-files` installs it on its own.
+        pristine = self.put('mods/better-files/views/viewer.js', self.upstream).read_bytes()
+        (self.home / 'mods/tabs/main.js').write_bytes(b'drifted upstream, no anchor\n')
+        code, out, err = self.call()
+        self.assertEqual((code, err), (1, ''), out)
+        self.assertIn('refused', out)
+        self.assertEqual((self.home / 'mods/better-files/views/viewer.js').read_bytes(), pristine)
+        code, out, err = self.call('--only', 'better-files')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('id: "viewer-edit",',
+                      (self.home / 'mods/better-files/views/viewer.js').read_bytes().decode('utf-8'))
+
+    def test_dry_run_reports_would_patch_and_writes_nothing(self):
+        viewer = self.put('mods/better-files/views/viewer.js', self.upstream)
+        before = self.snapshot()
+        code, out, err = self.call('--only', 'better-files', '--dry-run')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('would patch', out)
+        self.assertIn('would apply', out)
+        self.assertEqual(viewer.read_bytes(), self.upstream)
+        self.assertEqual(self.backup_names(), [])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_the_searches_are_ascii_and_unique_in_the_excerpt(self):
+        for fixture in (self.upstream, self.upstream_1_5_1):
+            text = fixture.decode('utf-8')
+            patches = refresh.EXTERNAL_MODS['better-files']['patches']
+            for patch in patches:
+                if isinstance(patch, refresh.HerdrImportPatch):
+                    self.assertTrue(patch.import_name.isascii(), patch.name)
+                    continue
+                name, search, _replace, expected, _markers = patch
+                self.assertTrue(search.isascii(), name)
+                self.assertEqual(text.count(search), expected, name)
 
 
 class RefreshInstallRecheck(unittest.TestCase):

@@ -227,6 +227,51 @@ re-rendered*. Si pasa, se baja ese número en el `mod.json` **instalado** (no en
 **Versión:** probados contra Herdr 0.1.16 en este setup; el repo de munza declara layouts clonados de
 0.1.13, así que conviene revisar `herdr.d.ts` si algo deja de andar tras una actualización.
 
+**El botón Edit (`editor-green`).** El árbol monta un visor de sólo lectura en el panel central: un
+clic en un archivo abre la vista previa, y eso queda **byte a byte como lo trae el upstream**. El
+complemento es que ese visor se pueda editar, y eso lo presta el mod propio: `refresh-mod-clones.py`
+—en la corrida normal, o con `--only better-files`— añade un botón **Edit** a la barra de acciones del
+visor, dentro de `viewerActions()`, que abre el archivo en una pestaña nueva con `tab.new` apuntando a
+`editor-green`, con `on` con la máquina del space (o del visor si no hay):
+
+```js
+run("tab.new", {
+  space: this.viewerEntry()?.space ?? this.viewerSpace,
+  name: baseName(file.path),
+  mod: "editor-green",
+  props: { file: file.path, on: file.on ?? null },
+})
+```
+
+El parche va sobre `mods/better-files/views/viewer.js`, con dos reglas:
+
+1. la línea de import de `herdr`, que gana `run` (el botón emite `run`). Es **independiente de la
+   versión** del mod: no busca una lista exacta de nombres —upstream 1.7.0 importa
+   `readTextFile, setShared, shared, theme, window` y una instalación 1.5.1 importa `appHome, exec,
+   focused, …`—, sino que encuentra la línea que sea `import { … } from "herdr";`, mete `run` en la
+   lista que ya tenga y la reordena alfabéticamente sin distinguir mayúsculas, así que re-aplicar es
+   un no-op y la diferencia es una palabra. Si el archivo no tiene ninguna línea así —o tiene más de
+   una—, es una forma que no se adivina: se avisa con la regla y el archivo queda sin tocar (con la
+   corrida en código 0).
+2. la última cadena de la barra de acciones, `      .when(editors.length > 0, (el) =>`, verificada
+   única en el upstream 1.7.0 (y ASCII), que recibe antes de sí misma el `TextButton`
+   (`id: "viewer-edit"`, `label: "Edit"`) con el `run("tab.new")` de arriba; la propia cadena va al
+   final del reemplazo, así que la estructura del archivo queda como estaba y el botón se mete entre
+   los controles de la vista y la lista de editores externos.
+
+La detección de «ya está» son dos miradas distintas: la del import mira si `run` ya está en la lista
+de nombres (re-aplicar no toca el archivo), y la del botón mira el marcador (`id: "viewer-edit"`)
+primero, así que el reemplazo —que contiene a su propia ancla— no puede duplicarse; al escribir se
+guarda la copia previa en `mod-backups/viewer.js.bak-*` y se verifica con `node --check`. Si
+`better-files` no está instalado, es opcional: se reporta y la corrida sigue con código 0. Si el
+upstream mueve o reescribe la ancla de la barra —o deja de traer una línea de import de `herdr`
+reconocible— **avisa con la regla que dejó de matchear y deja el archivo sin tocar** (no adivina dónde
+insertar): el árbol y la vista previa siguen funcionando de upstream, sólo falta el botón, y se
+revisa el nuevo `viewer.js` para actualizar la regla. El mod sigue sin vendorarse acá: los tests
+llevan dos extractos (`tests/fixtures/better-files/viewer.excerpt.js` para la forma de upstream
+1.7.0 y `viewer-1.5.1.excerpt.js` para la forma 1.5.1 que motivó el parche version-independent, con
+la cabecera de licencia Apache-2.0 / munza).
+
 ### Los mods `github` y `git` (terceros, con un parche de claves)
 
 Son dos mods de [`alarboulletmarin/herdr-github`](https://github.com/alarboulletmarin/herdr-github) (MIT) que
@@ -285,6 +330,61 @@ que cubre el panel lateral (`mods/tabs-green/layout.test.mjs`); después, correr
 Los mods `github` y `git` no se tocan al volver atrás: se borran o se dejan, porque un mod sin bloque en
 el layout es inerte.
 
+### El mod `editor-green`: un archivo en una pestaña
+
+Mod propio (`mods/editor-green/`), no un clon de Herdr: abre **un archivo por pestaña** en el
+editor nativo de la app, marca los cambios sin guardar y los guarda —en la máquina de esta
+ventana o en la del space— con `Ctrl/Cmd+S`, releyendo y comparando antes de escribir, con
+aviso de éxito y de error por `notify`. No tiene pestañas internas; la pestaña se cierra como
+cualquier otra.
+
+Se abre desde la shell, o desde cualquier mod, con `tab.new`:
+
+```
+herdr-app do tab.new '{"mod":"editor-green","props":{"file":"/abs/path"}}'
+herdr-app do tab.new '{"mod":"editor-green","props":{"file":"/abs/path","on":"dev-machine"}}'
+```
+
+`on` es una máquina de `hc machine ls`; sin él (o con `on: null`) el archivo es de esta
+computadora. La pestaña se llama como el archivo. **Sin props** el mod muestra un campo de
+ruta: se escribe una y con Enter abre otra pestaña con ese archivo (de nuevo `tab.new`, con
+`on` de la pestaña actual si no se escribió otro). Las rutas recientes quedan en
+`shared("editor.recent")` para reabrirlas con un clic.
+
+Las teclas **sólo llegan de `keys.json`**: un mod no auto-registra atajos, los declara la app
+en su `keys.json` por sección `mod:<nombre>` y el mod los recibe por `nextCommand()`. Ese
+archivo es de la persona, así que `refresh-mod-clones.py` **no lo crea, ni lo edita, ni lo
+fusiona**: la sección se agrega a mano. El fragmento que este mod espera es:
+
+```json
+"mod:editor-green": { "ctrl-s": "editor-green.save", "ctrl-r": "editor-green.reload", "cmd-s": "editor-green.save", "cmd-r": "editor-green.reload" }
+```
+
+(`cmd-s`/`cmd-r` van al lado de `ctrl-s`/`ctrl-r` en macOS.) `save` y `reload` los normaliza
+el mod antes de decidir —toma lo que sigue al último `.` o `:`—, así que si la app deletrea
+la acción `editor.save` o `editor-green.save` también llega como guardar; `reload` descarta
+a propósito los cambios sin guardar y relee el archivo, la salida de una guarda rechazada.
+
+El guardado tiene tres caminos y límites medidos, no supuestos:
+
+- **Local**: `writeTextFile(path, text, expected)` compara `expected` contra el texto actual
+  del archivo antes de escribir; si otra herramienta lo cambió por fuera, la guarda se niega
+  con aviso y el archivo queda intacto — se relee con `Ctrl/Cmd+R` y se decide.
+- **Remoto**: ninguna API de archivo escribe con `on`, así que el guardado re-lee y compara en
+  la máquina remota, y después escribe el texto en base64 dentro de un `mktemp` junto al
+  destino que `mv -f` reemplaza en un rename atómico, reponiendo el modo del archivo (un
+  `0755` sigue siendo `0755`), siguiendo symlinks en vez de reemplazarlos.
+- **Techos**: el límite de lectura es **1 MiB contado en bytes** (no caracteres: un archivo
+  con acentos puede pasar el límite con menos de 1 M de letras); lo que exceda abre **sólo
+  lectura**, con aviso. Una guarda de texto que creció más de eso también se niega. La guarda
+  remota lleva el texto en `argv`, y su techo es **360 KiB de UTF-8** por guardado — más
+  grande se reporta como `too-large-remote` y no se escribe nada. Un archivo binario
+  (no se decodifica a texto por completo) queda **sólo lectura**.
+
+El instalador lo lleva como grupo de assets `editor` (ver abajo): los tres archivos —
+`main.js`, `mod.json` e `index.js`— se copian tal cual escrito al home en las mismas rutas
+relativas, y `main.test.mjs` **nunca** sale del checkout: es del repo, no de Herdr.
+
 ### Mantenimiento: `refresh-mod-clones.py`
 
 `mods/agents`, `mods/spaces` y `mods/workspace-chrome` son de Herdr y **se reemplazan enteros en cada
@@ -301,26 +401,34 @@ python refresh-mod-clones.py                # aplicar
 python refresh-mod-clones.py --home C:\Users\tu-usuario\.config\herdr-app
 python refresh-mod-clones.py --only spaces  # un mod solo (repetible)
 python refresh-mod-clones.py --only agents --only tabs --dry-run
-python refresh-mod-clones.py --only layout  # sólo el layout my-green (o themes, o settings)
+python refresh-mod-clones.py --only layout  # sólo el layout my-green (o themes, settings o editor)
+python refresh-mod-clones.py --only editor # sólo el mod del editor; funciona en un home limpio
 python refresh-mod-clones.py --force        # reemplaza los archivos propios que difieren
 ```
 
-Además de los clones, el script instala los cuatro archivos propios, incluidos en su bundle:
-`layouts/my-green.json`, `themes/verde-neon-cyber.json`, `themes/verde-neon-elegant.json` y
-`settings.json`. Cuando el archivo no existe, lo escribe y lo reporta como **creado**; cuando ya
+Además de los clones, el script instala los archivos propios incluidos en su bundle:
+`layouts/my-green.json`, los dos temas `themes/verde-neon-*.json`, `settings.json` y —como
+grupo a parte— los tres del mod del editor: `mods/editor-green/main.js`, `mod.json` e
+`index.js` (el repo conserva `main.test.mjs`; nunca se instala). El grupo `editor` funciona
+en un home limpio: `--only editor` crea `mods/editor-green/` sin que exista un directorio `mods/`. Cuando
+el archivo no existe, lo escribe y lo reporta como **creado**; cuando ya
 coincide byte a byte con el que trae el script, no escribe nada (**up to date**); cuando difiere,
 lo reporta y no lo reemplaza: esos son archivos que se editan a mano, y por defecto nunca se
 sobreescriben. `--force` es la única forma de reemplazar un archivo que difiere, y antes
 mueve el anterior a `mod-backups/` (igual que con los clones: la convención de backups y la poda
 de los 3 más recientes por archivo son las mismas). `--dry-run` reporta todas estas decisiones sin
-escribir nada, tampoco los backups. Con `--only layout`, `--only themes` o `--only settings` se
-instala sólo el grupo nombrado (un `--only` con nombres de mods no instala archivos propios).
+escribir nada, tampoco los backups. Con `--only layout`, `--only themes`, `--only settings` o
+`--only editor` se instala sólo el grupo nombrado (un `--only` con nombres de mods no instala
+archivos propios; la corrida normal —como `--only editor`— sí instala el mod del editor).
 Por fuera de ese bundle, `--only github` —o la corrida normal— re-aplica los dos parches de
 [`alarboulletmarin/herdr-github`](https://github.com/alarboulletmarin/herdr-github) sobre
 `mods/github/main.js` cuando el mod está instalado: cada parche se aplica, se reporta como ya
 presente o —si el upstream cambió la forma del código— queda avisado sin escribir nada. La copia
 previa va a `mod-backups/main.js.bak-*` y el detalle está en la sección de los mods
-github y git de más arriba.
+github y git de más arriba. Lo mismo, en su propia sección, vale para `--only better-files` y el botón
+**Edit** que se le añade al visor de archivos (`better-files`, de `munza/herdr-mods`: un solo parche
+de dos reglas). Los dos son instalaciones de archivo único como las de los assets: un clon que rechace
+sus reglas no defiere la suya.
 
 Lo que el script **no** instala, ni con `--force` ni con `--only`: el fondo Matrix
 (`backgrounds/matrix-rain.png`), los mods `mods/github` y `mods/git` del panel de GitHub, y los
@@ -333,9 +441,9 @@ Con colores cuando la salida es un terminal (y texto plano si se redirige, o con
 Cada mod es un bloque: sus reglas una por línea, los tamaños, el tamaño del parche y el estado.
 
 ```
-herdr mod refresh v1.20
+herdr mod refresh v1.21
   home    /mnt/c/Users/Ghost/.config/herdr-app
-  script  34 rules · 4 bundled assets · agents, spaces, tabs, workspace-chrome, workspace-status
+  script  34 rules · 7 bundled assets · agents, spaces, tabs, workspace-chrome, workspace-status
 
   agents -> agents-green
     rule .bg(t.selected)                    -> .bg(t.raised)              1
@@ -374,9 +482,12 @@ Qué garantiza:
   mueve a `mod-backups/` (con `--dry-run` sólo avisa, sin tocar nada).
 - **Sólo si parsea.** Verifica con `node --check` (o balance de llaves si no hay node) y recién ahí
   reemplaza la carpeta.
-- **No toca nada más de Herdr.** Ni los mods de Herdr, ni `installed.json`. El layout, los temas y
-  `settings.json` son archivos propios: el script los instala si faltan y los reemplaza sólo con
-  `--force` (guardando el anterior en `mod-backups/`); si difieren, los reporta y no los reemplaza.
+- **No toca nada más de Herdr.** Ni los mods de Herdr, ni `installed.json`, ni el `keys.json`
+  de la app: la sección `mod:editor-green` de los atajos del editor se escribe a mano
+  (sección `editor-green` de esta guía). El layout, los temas, `settings.json` y los tres
+  archivos del mod del editor son archivos propios: el script los instala si faltan y los
+  reemplaza sólo con `--force` (guardando el anterior en `mod-backups/`); si difieren, los
+  reporta y no los reemplaza.
   El fondo Matrix y los mods `github`, `git`, `better-files` y `better-changes` no entran en el
   bundle: se siguen copiando o descargando a mano.
 - **Idempotente.** Correrlo dos veces da el mismo resultado, sin backups duplicados.

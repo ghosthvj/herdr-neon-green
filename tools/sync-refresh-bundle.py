@@ -19,6 +19,7 @@ SOURCES = (
     'layouts/my-green.json',
     'themes/verde-neon-cyber.json', 'themes/verde-neon-elegant.json',
     'settings.json',
+    'mods/editor-green/main.js', 'mods/editor-green/mod.json', 'mods/editor-green/index.js',
 )
 BEGIN = '# BEGIN GENERATED REFRESH BUNDLE\n'
 END = '# END GENERATED REFRESH BUNDLE\n'
