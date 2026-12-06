@@ -7,19 +7,63 @@ Verde neón para [Herdr](https://github.com/herdrdev/herdr-app): el logo de **gh
 ## Requisitos
 
 - **Herdr** instalado y abierto al menos una vez. La app crea sola los mods base (`agents`, `spaces`, `tabs`, `workspace-chrome`, `workspace-status`) en su directorio de configuración; de ahí salen los clones que pinta este repo.
-- **Python 3** para `refresh-mod-clones.py` y para el sondeo de CPU, memoria y disco de la barra de estado: corre **en la máquina del space** (la fuente viaja dentro del mod) y prueba `python3` primero y `python` después, recordando el que responde; la máquina remota necesita al menos uno de los dos.
+- **Python 3** para `setup-herdr-app.py` y `refresh-mod-clones.py`, y para el sondeo de CPU, memoria y disco de la barra de estado: corre **en la máquina del space** (la fuente viaja dentro del mod) y prueba `python3` primero y `python` después, recordando el que responde; la máquina remota necesita al menos uno de los dos.
 - Opcional: **GitHub CLI** con `gh auth login` para el panel de GitHub (los projects piden además el scope `read:project`).
 
 ## Instalar desde cero
 
-1. Clona el repositorio:
+1. Clona el repositorio y abre Herdr una vez: la app escribe sola los mods base
+   (`agents`, `spaces`, `tabs`, `workspace-chrome`, `workspace-status`) en su directorio de
+   configuración — de ahí salen los clones que pinta este repo. El resto del repo
+   —`gentle-shell/`, `docs/` y los scripts— se queda donde está:
 
    ```sh
    git clone https://github.com/ghosthvj/herdr-neon-green.git
    cd herdr-neon-green
    ```
 
-2. Copia estas cinco entradas al directorio de configuración de Herdr, conservando la estructura. El resto del repo —`gentle-shell/`, `docs/` y los scripts— se queda donde está:
+   | Sistema | Directorio de Herdr |
+   |---|---|
+   | Windows | `%USERPROFILE%\.config\herdr-app\` |
+   | Linux y macOS | `~/.config/herdr-app/` |
+
+2. Corre `setup-herdr-app.py`: trae los mods de terceros desde sus repos, copia el fondo
+   Matrix y deja la sección de atajos del editor en `keys.json`, y al final llama a
+   `refresh-mod-clones.py`, que instala los temas, el layout, `settings.json`, el mod del
+   editor y los cinco clones `-green`:
+
+   ```sh
+   python3 setup-herdr-app.py --home "/mnt/c/Users/<USER>/.config/herdr-app"
+   ```
+
+   Sin `--home` usa `$HERDR_APP_HOME` o `~/.config/herdr-app`. Hace esto, en orden:
+
+   | Paso | Qué hace |
+   |---|---|
+   | Mods de terceros | Clona [munza/herdr-mods](https://github.com/munza/herdr-mods) y [alarboulletmarin/herdr-github](https://github.com/alarboulletmarin/herdr-github) en un directorio temporal (`--depth 1`, siempre la rama por defecto de cada upstream, sin pins; se borra siempre) y copia a `mods/` las cuatro carpetas: `better-files`, `better-changes`, `github` y `git`. Una carpeta de terceros que ya existe se deja tal cual (`already there (left alone)`) porque `refresh-mod-clones.py` la parchea en el lugar; `--force` la vuelve a bajar, con la copia previa en `mod-backups/`. |
+   | Fondo Matrix | Copia `backgrounds/matrix-rain.png` a `backgrounds/` con las reglas de asset del instalador: lo crea, marca que ya coincide, o se niega sin `--force` si difiere (la copia previa va a `mod-backups/`). |
+   | `keys.json` | Si no existe, lo crea con la sección `mod:editor-green` de los atajos del editor; si existe, fusiona sólo esa sección y no toca ninguna otra clave, con copia previa en `mod-backups/keys.json.bak-<stamp>`. Si el archivo no parsea como JSON, no escribe nada (código 2) y muestra la sección para agregarla a mano. |
+   | Instalador | Corre `python3 refresh-mod-clones.py --home <home>` como proceso hijo: muestra su salida tal cual y devuelve su código de salida. |
+
+   Idempotente: en un home ya instalado no hay nada que copiar, así que la segunda
+   corrida no consulta la red ni escribe nada. Sin versiones fijadas (clona la rama por
+   defecto de cada upstream), un cambio upstream que rompa un parche aparece como el
+   `shape changed` del instalador y un aviso, nunca como un fallo. `--dry-run` reporta lo
+   que haría sin escribir nada — tampoco clona, ni llama al instalador — y `--no-color`
+   apaga el color; también honra `NO_COLOR` y las tuberías, como el instalador. Si el home
+   no tiene `mods/agents/main.js` — faltó abrir Herdr una vez —, se niega con código 2
+   sin escribir nada.
+
+3. En Herdr: `Ctrl+Shift+L` hasta llegar a `my-green`, y en **Settings → Look** elige
+   `verde-neon-cyber` o `verde-neon-elegant`. Herdr recarga los mods solo, no hace falta
+   reiniciar.
+
+### Instalación a mano
+
+Los mismos pasos, sin el script de un comando, para quien prefiera no correrlo:
+
+1. Copia estas cinco entradas al directorio de configuración de Herdr, conservando la
+   estructura:
 
    | Copia | Qué es |
    |---|---|
@@ -29,14 +73,9 @@ Verde neón para [Herdr](https://github.com/herdrdev/herdr-app): el logo de **gh
    | `backgrounds/` | la lluvia de katakana |
    | `settings.json` | activa el tema Cyber y las fuentes |
 
-   | Sistema | Directorio de Herdr |
-   |---|---|
-   | Windows | `%USERPROFILE%\.config\herdr-app\` |
-   | Linux y macOS | `~/.config/herdr-app/` |
+2. Trae los mods de terceros desde sus repos (siguiente sección) y déjalos dentro de `mods/`.
 
-3. Trae los mods de terceros desde sus repos (siguiente sección) y déjalos dentro de `mods/`.
-
-4. Aplica los parches y verifica los clones:
+3. Aplica los parches y verifica los clones:
 
    ```sh
    python3 refresh-mod-clones.py --dry-run   # muestra qué haría
@@ -45,11 +84,19 @@ Verde neón para [Herdr](https://github.com/herdrdev/herdr-app): el logo de **gh
 
    En Windows, `py -3` en lugar de `python3`. Si tu configuración está en otra ruta, agrega `--home "RUTA"` a los dos comandos.
 
-5. En Herdr: `Ctrl+Shift+L` hasta llegar a `my-green`, y en **Settings → Look** elige `verde-neon-cyber` o `verde-neon-elegant`. Herdr recarga los mods solo, no hace falta reiniciar.
+4. En Herdr: `Ctrl+Shift+L` hasta llegar a `my-green`, y en **Settings → Look** elige
+   `verde-neon-cyber` o `verde-neon-elegant`. Herdr recarga los mods solo, no hace falta
+   reiniciar.
+
+   Faltan además los atajos del editor en `keys.json`: los agrega `setup-herdr-app.py`; a
+   mano, la sección está en la parte del editor de más abajo.
 
 ## Los mods de terceros
 
-Los paneles de archivos, cambios y GitHub no se incluyen en este repo: se bajan de sus upstreams y se copian dentro de `mods/`.
+Los paneles de archivos, cambios y GitHub no se incluyen en este repo: se bajan de sus
+upstreams y se copian dentro de `mods/`. `setup-herdr-app.py` hace las dos cosas en la
+instalación en un comando — una carpeta ya presente se deja tal cual, porque el instalador
+la parchea —; abajo está el camino a mano.
 
 ```sh
 git clone https://github.com/munza/herdr-mods.git
@@ -66,6 +113,12 @@ git clone https://github.com/alarboulletmarin/herdr-github.git
 El panel de GitHub (`herdr-github`, MIT) trae issues, pull requests, CI, milestones, projects y un board de stages; su diálogo de cambios abre `mods/git`, que no tiene botón propio. La pestaña Changes sigue siendo `better-changes`.
 
 `refresh-mod-clones.py` le aplica dos parches locales a `mods/github/main.js` —uno arregla el remoto en spaces de otra máquina, el otro evita pisar claves de `localStorage`— y los conserva entre corridas. Si el mod no está, lo reporta y sigue; si el upstream cambió de forma, avisa y no toca el archivo.
+
+Y si la corrida en la que vendría el parche termina con un clon que se niega, los parches
+externos quedan deliberadamente sin escribir — el home no queda a medias — y se reportan
+como `blocked (nothing written; a clone refused, re-run when it applies)`, no como
+`patched`. Re-corre el instalador cuando el clon aplique, o escríbelos por su cuenta con
+`--only github` o `--only better-files`, que no dependen de ningún clon.
 
 Al árbol de archivos (`better-files`) le pasa lo mismo, y los accesos **Edit** van en dos lugares: **clic en el árbol = vista previa de sólo lectura** en el panel central, tal como viene de upstream, y sobre esa barra un botón **Edit** —en `mods/better-files/views/viewer.js`— que abre el mismo archivo en el mod del editor (`editor-green`) en una pestaña nueva; y en el menú contextual del archivo —`mods/better-files/views/context-menu.js`— una entrada **Edit** al lado de «Open in new tab», que abre lo mismo. En ambos casos en la máquina donde vive el archivo. Lo añade `refresh-mod-clones.py` —en la corrida normal, o con `--only better-files`, que parchea todos los archivos del mod—: idempotente (si ya está, «up to date» y no escribe), con copia previa en `mod-backups/` y verificación con `node --check`. Si `better-files` no está instalado, lo reporta como opcional y la corrida sigue con código 0; si el upstream cambió de forma, avisa y deja el archivo solo — el árbol sigue funcionando, sólo falta el acceso; y si el archivo de algún parche no vén en la versión instalada del mod (una vieja puede traer archivos de menos), lo avisa sin fallar la corrida y parchea el resto.
 
@@ -93,7 +146,9 @@ Desde WSL con Herdr en Windows:
 python3 refresh-mod-clones.py --home "/mnt/c/Users/<USER_NAME>/.config/herdr-app"
 ```
 
-**Ojo:** el refresco no instala el fondo Matrix (`backgrounds/matrix-rain.png`) ni los mods de terceros. Esos van copiados a mano, como en los pasos de arriba.
+**Ojo:** el refresco no instala el fondo Matrix (`backgrounds/matrix-rain.png`) ni los mods
+de terceros — de propósito: no trae red. Estos los trae `setup-herdr-app.py` durante la
+instalación en un comando; a mano, se copian como en la instalación a mano de arriba.
 
 ## El editor de archivos (`editor-green`)
 
@@ -116,8 +171,11 @@ muestra un campo de ruta para escribir una y abrir su pestaña con Enter. La pes
 como cualquier otra.
 
 Las teclas del mod **llegan sólo desde el `keys.json` de la app**: un mod no auto-registra
-atajos, y ese archivo es de la persona, así que el instalador no lo crea, ni lo edita, ni lo
-fusiona. Queda a mano; esto es lo que hay que agregar.
+atajos. El que lo deja listo es `setup-herdr-app.py` — crea el archivo con la sección si no
+existe, o fusiona sólo esa sección conservando todas las demás, con copia previa en
+`mod-backups/keys.json.bak-<stamp>`; si el archivo no parsea como JSON, no escribe nada.
+`refresh-mod-clones.py` sigue sin tocarlo: no lo crea, ni lo edita, ni lo fusiona. A mano,
+esto es lo que hay que agregar.
 
 | Tecla | Acción | Qué hace |
 |---|---|---|

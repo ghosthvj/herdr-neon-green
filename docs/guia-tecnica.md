@@ -19,6 +19,7 @@ mods y cómo diagnosticar problemas o volver atrás. La paleta está documentada
 | `mods/issues/` | Retirado: el panel de [herdr-issues](https://github.com/jankeesvw/herdr-issues) que usaba este layout ya no se incluye | No |
 | — (no viven acá) | [better-files](https://github.com/munza/herdr-mods/tree/main/better-files) y [better-changes](https://github.com/munza/herdr-mods/tree/main/better-changes) (Apache-2.0): el árbol de archivos y el panel Git que usa el layout | Sí, se bajan de su repo |
 | `refresh-mod-clones.py` | Re-clona y re-parchea los cinco mods desde el Herdr instalado, e instala el layout, los temas y `settings.json` en una máquina limpia | No (es una herramienta) |
+| `setup-herdr-app.py` | Instalación en un comando: clona los upstreams y copia los cuatro mods de terceros, copia el fondo Matrix, crea o fusiona la sección `mod:editor-green` de `keys.json` (con copia previa en `mod-backups/`) y termina llamando a `refresh-mod-clones.py` | No (es una herramienta) |
 | [`tools/make-matrix-rain.py`](../tools/make-matrix-rain.py) | Genera `backgrounds/matrix-rain.png` desde una semilla | No (es una herramienta) |
 | `design/agents-panel/` | Tres tableros de gentle-design para el panel de agentes: estado al borde, tabla monoespaciada y prioridad por atención | No |
 | `design-system/myDESIGN.md` | El sistema de diseño del que salen todos los colores | No |
@@ -195,8 +196,10 @@ Son dos mods independientes, cada uno en su carpeta:
 | `better-files` | Árbol de archivos con marcas de Git y visor en el panel central | `better-files/mods/better-files` |
 | `better-changes` | Panel Git: staged/unstaged, stage, commit y amend, historial y diff inline o al costado | `better-changes/mods/better-changes` |
 
-**Instalación:** clonar el repo y copiar esas dos carpetas dentro de `mods/` en el home de Herdr, o
-pedirle al agente de Herdr que agregue cada una por su URL, que es el método que documenta el propio
+**Instalación:** `setup-herdr-app.py` clona el repo y copia las dos carpetas dentro de
+`mods/` en el home de Herdr — una carpeta ya presente se deja tal cual, porque el
+instalador la parchea —. A mano: clonar el repo y copiar esas dos carpetas, o pedirle al
+agente de Herdr que agregue cada una por su URL, que es el método que documenta el propio
 repo:
 
 ```text
@@ -372,9 +375,12 @@ ruta: se escribe una y con Enter abre otra pestaña con ese archivo (de nuevo `t
 `shared("editor.recent")` para reabrirlas con un clic.
 
 Las teclas **sólo llegan de `keys.json`**: un mod no auto-registra atajos, los declara la app
-en su `keys.json` por sección `mod:<nombre>` y el mod los recibe por `nextCommand()`. Ese
-archivo es de la persona, así que `refresh-mod-clones.py` **no lo crea, ni lo edita, ni lo
-fusiona**: la sección se agrega a mano. El fragmento que este mod espera es:
+en su `keys.json` por sección `mod:<nombre>` y el mod los recibe por `nextCommand()`.
+`refresh-mod-clones.py` sigue sin tocar ese archivo — no lo crea, ni lo edita, ni lo
+fusiona —; el que lo deja listo es `setup-herdr-app.py`: crea el archivo con la sección si
+no existe, o fusiona sólo esa sección conservando todas las demás, con copia previa en
+`mod-backups/keys.json.bak-<stamp>` (si el archivo no parsea como JSON, no escribe nada).
+La sección a mano es:
 
 ```json
 "mod:editor-green": { "ctrl-s": "editor-green.save", "ctrl-r": "editor-green.reload", "cmd-s": "editor-green.save", "cmd-r": "editor-green.reload" }
@@ -448,12 +454,19 @@ previa va a `mod-backups/main.js.bak-*` y el detalle está en la sección de los
 github y git de más arriba. Lo mismo, en su propia sección, vale para `--only better-files` y los accesos
 **Edit** que se le añaden al código de archivos (`better-files`, de `munza/herdr-mods`: dos archivos,
 `views/viewer.js` y `views/context-menu.js`, dos reglas cada uno). Los dos son instalaciones de archivo
-único como las de los assets: un clon que rechace sus reglas no defiere la suya.
+único como las de los assets, con una diferencia: si algún clon de la corrida rechaza sus
+reglas, los parches externos quedan **deliberadamente sin escribir** — el home no queda a
+medias — y se reportan como `blocked (nothing written; a clone refused, re-run when it
+applies)` en lugar de `patched`. Se vuelve a correr el instalador cuando el clon aplique, o
+se escriben por su cuenta con `--only github` o `--only better-files`, que no dependen de
+ningún clon.
 
 Lo que el script **no** instala, ni con `--force` ni con `--only`: el fondo Matrix
-(`backgrounds/matrix-rain.png`), los mods `mods/github` y `mods/git` del panel de GitHub, y los
-mods externos `better-files` y `better-changes`. Ellos siguen copiados o descargados a mano,
-como en el [README](../README.md).
+(`backgrounds/matrix-rain.png`) y los cuatro mods de terceros — `mods/github`, `mods/git`,
+`better-files` y `better-changes` —, una decisión a propósito: el instalador es un solo
+archivo sin red. Todo eso lo trae `setup-herdr-app.py`, que clona los upstreams, escribe
+las carpetas que falten, copia el fondo y termina llamando a este script (ver
+[README](../README.md)); sin él, siguen copiados o descargados a mano.
 
 `--dry-run` valida las reglas, la sintaxis y los archivos que se perderían sin escribir en el home de Herdr. Al aplicar, un fallo de reemplazo restaura los clones de la misma ejecución; si la restauración también falla, el script informa dónde quedó la copia recuperable. Un clon que coincide en todos sus archivos no se vuelve a escribir. Los archivos que Herdr genera dentro de cada mod (`gpui-kit.d.ts`, `herdr.d.ts`, `jsconfig.json`) se conservan y no cuentan como diferencias. Tampoco cuentan los permisos POSIX: en una unidad de Windows montada desde WSL no se conservan, y comparar solo el contenido mantiene la segunda ejecución en `already matches`. `--no-backup` no guarda copias después de una actualización exitosa, pero conserva los originales mientras se pueda necesitar restaurarlos.
 
@@ -503,13 +516,16 @@ Qué garantiza:
 - **Sólo si parsea.** Verifica con `node --check` (o balance de llaves si no hay node) y recién ahí
   reemplaza la carpeta.
 - **No toca nada más de Herdr.** Ni los mods de Herdr, ni `installed.json`, ni el `keys.json`
-  de la app: la sección `mod:editor-green` de los atajos del editor se escribe a mano
-  (sección `editor-green` de esta guía). El layout, los temas, `settings.json` y los tres
-  archivos del mod del editor son archivos propios: el script los instala si faltan y los
-  reemplaza sólo con `--force` (guardando el anterior en `mod-backups/`); si difieren, los
-  reporta y no los reemplaza.
-  El fondo Matrix y los mods `github`, `git`, `better-files` y `better-changes` no entran en el
-  bundle: se siguen copiando o descargando a mano.
+  de la app, que no lo crea, ni lo edita, ni lo fusiona nunca — es `setup-herdr-app.py` el
+  que escribe la sección `mod:editor-green` de los atajos del editor: crea el archivo si no
+  está, o fusiona sólo esa sección en uno que ya exista, con copia previa en
+  `mod-backups/keys.json.bak-<stamp>` (a mano, como en la sección `editor-green` de esta
+  guía). El layout, los temas, `settings.json` y los tres archivos del mod del editor son
+  archivos propios: el script los instala si faltan y los reemplaza sólo con `--force`
+  (guardando el anterior en `mod-backups/`); si difieren, los reporta y no los reemplaza.
+  El fondo Matrix y los mods `github`, `git`, `better-files` y `better-changes` tampoco
+  entran en el bundle — el instalador no trae red —: los trae `setup-herdr-app.py` (ver
+  [README](../README.md)) o van copiados o descargados a mano.
 - **Idempotente.** Correrlo dos veces da el mismo resultado, sin backups duplicados.
 - **CRLF preservado.** Lee y escribe texto crudo, sin renombrar saltos de línea.
 - Avisa si `layouts/my-green.json` no apunta los cuatro bloques del sidebar a los clones.
