@@ -117,15 +117,44 @@ como cualquier otra.
 
 Las teclas del mod **llegan sólo desde el `keys.json` de la app**: un mod no auto-registra
 atajos, y ese archivo es de la persona, así que el instalador no lo crea, ni lo edita, ni lo
-fusiona. Agrega a mano esta sección:
+fusiona. Queda a mano; esto es lo que hay que agregar.
+
+| Tecla | Acción | Qué hace |
+|---|---|---|
+| `Ctrl/Cmd+S` | `editor-green.save` | Guarda el archivo abierto |
+| `Ctrl/Cmd+R` | `editor-green.reload` | Descarta los cambios sin guardar y relee el archivo |
+
+El archivo vive junto al `settings.json` de la app: `~/.config/herdr-app/keys.json` en Linux,
+`/mnt/c/Users/<USER_NAME>/.config/herdr-app/keys.json` desde WSL con Herdr en Windows. Si
+**no existe todavía**, creálo entero con esto:
 
 ```json
-"mod:editor-green": { "ctrl-s": "editor-green.save", "ctrl-r": "editor-green.reload", "cmd-s": "editor-green.save", "cmd-r": "editor-green.reload" }
+{
+  "mod:editor-green": {
+    "ctrl-s": "editor-green.save",
+    "ctrl-r": "editor-green.reload",
+    "cmd-s": "editor-green.save",
+    "cmd-r": "editor-green.reload"
+  }
+}
 ```
 
-`save`/`reload` los normaliza el mod, así que también sirven `editor.save` o
-`editor-green.save` si la app deletrea la acción así. `Ctrl/Cmd+R` descarta los cambios sin
-guardar y relee el archivo.
+Si **ya existe**, agregá sólo la sección `"mod:editor-green"` dentro del objeto raíz, sin pisar
+las demás:
+
+```json
+"mod:editor-green": {
+  "ctrl-s": "editor-green.save",
+  "ctrl-r": "editor-green.reload",
+  "cmd-s": "editor-green.save",
+  "cmd-r": "editor-green.reload"
+}
+```
+
+El prefijo no es opcional: `keys.json` rechaza un `"save"` pelado con `unknown action "save"`.
+La forma que acepta es `<mod>.<command>`, y el mod normaliza el sufijo, así que también sirven
+`editor.save` o `editor-green.save` si la app deletrea la acción así. El descarte de
+`Ctrl/Cmd+R` es deliberado: es la salida cuando la guarda se niega.
 
 Límites del guardado: **local** pasa por `writeTextFile(path, text, expected)`, que compara
 `expected` con el texto actual antes de escribir — si el archivo cambió por fuera, la guarda
