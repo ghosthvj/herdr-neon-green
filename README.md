@@ -54,6 +54,11 @@ Verde neón para [Herdr](https://github.com/herdrdev/herdr-app): el logo de **gh
    no tiene `mods/agents/main.js` — faltó abrir Herdr una vez —, se niega con código 2
    sin escribir nada.
 
+   En una máquina nueva el `settings.json` que Herdr escribe al arrancar difiere del bundle,
+   así que el instalador se niega a reemplazarlo sin `--force` y la corrida termina en
+   `settings.json -> refused`. El bootstrap lo avisa con un `note` antes de que pase: repetí
+   con `--force` para quedarte con los ajustes del tema (la copia previa va a `mod-backups/`).
+
 3. En Herdr: `Ctrl+Shift+L` hasta llegar a `my-green`, y en **Settings → Look** elige
    `verde-neon-cyber` o `verde-neon-elegant`. Herdr recarga los mods solo, no hace falta
    reiniciar.

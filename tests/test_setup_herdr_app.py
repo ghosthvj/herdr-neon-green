@@ -201,3 +201,30 @@ class Bootstrap(unittest.TestCase):
         self.assertIn('upstream moved its layout', err)
         self.assertFalse((self.home / 'mods/better-files').exists())
         self.assertEqual(self.calls['installer'], [])
+
+    # -- the settings.json conflict every new machine hits --------------------------
+
+    def test_a_differing_settings_file_is_announced_before_the_installer_refuses_it(self):
+        # Herdr writes its own settings.json on first launch, so the refusal is not rare:
+        # the plan says so up front instead of leaving it looking like a failure.
+        self.put('settings.json', b'{"theme":"herdr-default"}\n')
+        code, out, err = self.call()
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertIn('note', out)
+        self.assertIn('settings.json differs from the bundled copy', out)
+        self.assertIn('--force', out)
+
+    def test_force_silences_the_settings_note_because_it_replaces_the_file(self):
+        self.put('settings.json', b'{"theme":"herdr-default"}\n')
+        code, out, err = self.call('--force')
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertNotIn('settings.json differs', out)
+
+    def test_an_identical_or_absent_settings_file_gets_no_note(self):
+        code, out, err = self.call()
+        self.assertEqual((code, err), (0, ''), out)
+        self.assertNotIn('settings.json differs', out)
+        self.put('settings.json', (root / 'settings.json').read_bytes())
+        code, out, _err = self.call()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('settings.json differs', out)

@@ -150,6 +150,28 @@ def plan_background(home: Path, *, force: bool) -> dict:
     return {"asset": str(BACKGROUND), "kind": "replace", "state": "replaced", "source": source, "target": target}
 
 
+def settings_notice(home: Path, *, force: bool) -> str | None:
+    """Herdr writes its own settings.json on first launch, so a new machine always has one.
+
+    `refresh-mod-clones.py` will not replace a file that differs without --force, which makes
+    that refusal unavoidable rather than rare: say so before the person reads it as an error.
+    """
+    if force:
+        return None
+    bundled = Path(__file__).resolve().parent / "settings.json"
+    target = home / "settings.json"
+    if not bundled.is_file() or not target.is_file() or target.is_symlink():
+        return None
+    try:
+        if target.read_bytes() == bundled.read_bytes():
+            return None
+    except OSError:
+        return None
+    return ("settings.json differs from the bundled copy (Herdr wrote its own on first launch); "
+            f"{INSTALLER} refuses it without --force \u2014 re-run with --force to adopt the neon "
+            "settings, the previous copy goes to mod-backups/")
+
+
 def plan_keys(home: Path) -> dict:
     """Create keys.json, or merge the one section this project owns into the person's file."""
     target = home / "keys.json"
@@ -266,6 +288,7 @@ def main() -> int:
                      for _repo, _url, mods in UPSTREAMS for _source, name in mods]
         background = plan_background(home, force=args.force)
         keys = plan_keys(home)
+        notice = settings_notice(home, force=args.force)
     except Refused as exc:
         print(f"{red('error')} {exc}", file=sys.stderr)
         return 2
@@ -299,6 +322,10 @@ def main() -> int:
     for plan in (background, keys):
         print(f"  {plan['asset']}")
         print(f"    state {plan['state']}")
+
+    if notice:
+        print()
+        print(f"  {yellow('note')} {notice}")
 
     print()
     print(f"  {dim('below')} the bundled assets, the clones and the third-party patches, from {INSTALLER}")
