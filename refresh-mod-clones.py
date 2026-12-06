@@ -2451,8 +2451,13 @@ def main() -> int:
                 external_warnings.extend((plan["asset"], w) for w in plan.get("warnings", ()))
                 # Same guard as the clones: if any clone refused, the home is left as it
                 # was instead of half-updated. A single patch on its own (--only) still
-                # installs, because then no clone can fail.
-                if not failures and not args.dry_run and plan["kind"] not in ("same", "absent", "unknown", "missing"):
+                # installs, because then no clone can fail. The report has to say so:
+                # claiming "patched" while skipping the write is what this marks blocked.
+                writable = plan["kind"] not in ("same", "absent", "unknown", "missing")
+                if writable and failures and not args.dry_run:
+                    plan["blocked"] = True
+                    plan["state"] = "blocked (nothing written; a clone refused, re-run when it applies)"
+                if not failures and not args.dry_run and writable:
                     preflight_asset_backups(home, [plan], backup=not args.no_backup)
                     install_assets(home, [plan], backup=not args.no_backup)
         except (Refused, OSError) as exc:
@@ -2524,7 +2529,7 @@ def main() -> int:
         for name, file_plans in external_plans:
             for plan in file_plans:
                 kind = plan["kind"]
-                word = {"patch": "patched" if not args.dry_run else "would patch",
+                word = {"patch": "blocked" if plan.get("blocked") else "patched" if not args.dry_run else "would patch",
                         "same": "up to date", "absent": "not installed",
                         "missing": "absent file", "unknown": "left as is"}[kind]
                 mark = yellow if kind in ("unknown", "missing") else cyan

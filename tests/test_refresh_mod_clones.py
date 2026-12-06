@@ -1887,3 +1887,60 @@ class RefreshDefaultPlan(unittest.TestCase):
             self.assertNotIn('File exists', text)
             self.assertTrue((home / 'mods/agents-green/main.js').exists())
             self.assertEqual(sorted(p.name for p in (home / 'mods').glob('.refresh-*')), [], 'staging left behind')
+
+
+class RefreshExternalBlocked(unittest.TestCase):
+    """A refused clone leaves the third-party patches unwritten, and the run says so.
+
+    The patches deliberately ride the clone transaction: a refusal means the home is left
+    as it was. What the report must never do is print "patched" for a write it skipped.
+    """
+
+    upstream = RefreshGithubPatches.upstream
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        (self.home / 'mods/github').mkdir(parents=True)
+        self.github = self.home / 'mods/github/main.js'
+        self.github.write_bytes(self.upstream)
+
+    def run_refresh(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        argv = sys.argv
+        sys.argv = ['refresh', '--home', str(self.home), '--no-color', *args]
+        try:
+            with patch.object(refresh, 'RULES', {'missing': [('const old = 1;', 'const updated = 1;', 1)]}), \
+                 patch.object(refresh, 'CANONICAL_MODS', set()), \
+                 patch.object(refresh, 'ASSET_GROUPS', {}), \
+                 patch.object(refresh, 'SIZE_MODS', set()), \
+                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = refresh.main()
+        finally:
+            sys.argv = argv
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_refused_clone_reports_the_external_patch_as_blocked(self):
+        code, out, err = self.run_refresh()
+        self.assertEqual((code, err), (1, ''), out)
+        self.assertIn('refused', out)
+        self.assertIn('blocked (nothing written', out)
+        self.assertNotIn('patched', out)
+        self.assertNotRegex(out, r'github\s+patched')
+        self.assertEqual(self.github.read_bytes(), self.upstream)
+
+    def test_a_dry_run_does_not_call_a_skipped_patch_blocked(self):
+        code, out, err = self.run_refresh('--dry-run')
+        self.assertEqual((code, err), (1, ''), out)   # the missing clone is still a refusal
+        self.assertIn('would patch', out)
+        self.assertNotIn('blocked', out)
+        self.assertEqual(self.github.read_bytes(), self.upstream)
+
+    def test_only_still_writes_the_patch_because_no_clone_can_fail(self):
+        code, out, err = self.run_refresh('--only', 'github')
+        self.assertEqual((code, err), (0, ''), out)
+        text = self.github.read_bytes().decode('utf-8')
+        self.assertIn('remembered("github.repos")', text)
+        self.assertIn('if (!cwd) return;', text)
+        self.assertNotIn('blocked', out)
