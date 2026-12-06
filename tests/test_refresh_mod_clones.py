@@ -1846,3 +1846,44 @@ class RefreshStatusBar(unittest.TestCase):
         self.assertIn('gap(7)', text)          # the base's agents block rides inside untouched
         self.assertIn('need you', text)
         self.assertIn('label("folder", where)', text)
+
+
+class RefreshDefaultPlan(unittest.TestCase):
+    """A run with no --only plans every clone once.
+
+    `agents` is both a RULES group and a canonical overlay mod on purpose, so the default
+    name list must dedupe by name: two entries mean two plans for the same agents-green
+    target, and the second staged copy hits File exists (17) after the first was written.
+    """
+
+    root = Path(__file__).resolve().parents[1]
+    fixture = root / 'tests/fixtures/herdr-v0.1.16'
+
+    def build_home(self, directory):
+        home = Path(directory) / 'home'
+        target = home / 'mods/agents/main.js'
+        target.parent.mkdir(parents=True)
+        target.write_bytes((self.fixture / 'agents.js').read_bytes())
+        return home
+
+    def test_a_default_run_plans_and_creates_agents_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = self.build_home(directory)
+            out, err = io.StringIO(), io.StringIO()
+            argv = sys.argv
+            sys.argv = ['refresh', '--home', str(home), '--no-color']
+            try:
+                with patch.object(refresh, 'RULES', {'agents': refresh.RULES['agents']}), \
+                     patch.object(refresh, 'CANONICAL_MODS', {'agents'}), \
+                     patch.object(refresh, 'ASSET_GROUPS', {}), \
+                     patch.object(refresh, 'EXTERNAL_MODS', set()), \
+                     contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = refresh.main()
+            finally:
+                sys.argv = argv
+            text = out.getvalue()
+            self.assertEqual((code, err.getvalue()), (0, ''), text)
+            self.assertEqual(text.count('agents -> agents-green'), 1, text)
+            self.assertNotIn('File exists', text)
+            self.assertTrue((home / 'mods/agents-green/main.js').exists())
+            self.assertEqual(sorted(p.name for p in (home / 'mods').glob('.refresh-*')), [], 'staging left behind')

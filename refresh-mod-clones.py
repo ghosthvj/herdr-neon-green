@@ -2393,7 +2393,9 @@ def main() -> int:
     if args.only:
         names = list(dict.fromkeys(args.only))
     else:
-        names = [*RULES, *CANONICAL_MODS, *ASSET_GROUPS, *EXTERNAL_MODS]
+        # `agents` is a RULES group and a canonical overlay mod at once: dedupe by name, or
+        # the same clone is planned twice and the second staged copy hits File exists (17).
+        names = list(dict.fromkeys([*RULES, *CANONICAL_MODS, *ASSET_GROUPS, *EXTERNAL_MODS]))
     external_names = [name for name in names if name in EXTERNAL_MODS]
     mod_names = [name for name in names if name not in ASSET_GROUPS and name not in EXTERNAL_MODS]
     want_github = "github" in names
