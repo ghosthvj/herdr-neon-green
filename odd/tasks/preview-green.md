@@ -98,7 +98,7 @@ change the drawn size without a new capture.
 | T7 Docs correction for the T6 transport | all | inline | |
 | T8 Docs for the Página mode | S10 | inline | 024b566 |
 | T9 Página usable: refrescar y seguir el archivo, ancho, alto y zoom | S11 S12 | inline | dd3a980 |
-| T10 Docs for T9 | S11 S12 | inline | |
+| T10 Docs for T9 | S11 S12 | inline | 6fe7b0d |
 
 Slice record, one commit per work unit: T1 5264b6d (961 lines — the mod, its tests and
 this document together, because a mod is not reviewable apart from the tests that pin it);
@@ -192,4 +192,8 @@ either, so the viewer improves the capture instead (T9). Evidence for the "no we
 `api/gpui-kit.d.ts` (22,388 lines) has no webview/webkit/cef/wry and `api/herdr.d.ts` has only
 `open_url`; issue #1082 is open, and its last comment prototypes an overlay of an external window
 over a placeholder block.
+
+Slice record, second round: T9 dd3a980 (1244 — the follow, the viewport presets, the zoom and
+their tests in one unit, because the three share the bar and the same drawn-size rule), T10 6fe7b0d
+(47 — the two documents).
 
