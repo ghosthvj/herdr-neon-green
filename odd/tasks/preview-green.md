@@ -61,6 +61,15 @@ API exposes text files only. No `node:*`, no `Buffer`, no `crypto`, no `fs`. Obs
 `herdr-app check` loads the mod and the tab renders; a text-file-only API surface is what
 the code uses.
 
+S10 — A CSS-faithful page for HTML, on the remote machine: *"antes de PR, vamos con T3"*. Rule:
+the **Página** mode renders the document with a headless browser **on the machine the file lives
+on** (never on the app's computer, which cannot see its assets), writes a PNG beside it, and the
+PNG comes back through the same chunked transport as an image. It is offered only when such a
+browser exists on that machine, and it never replaces the zero-dependency modes: when there is no
+browser the document still opens in Estructura. Observable: an `.html` file on a machine with
+`chromium` opens as a picture with its CSS applied, and on a machine without one it opens in
+Estructura saying why Página is not offered.
+
 ## Tasks
 
 | ID | Specs | Route | Commit |
@@ -68,10 +77,11 @@ the code uses.
 | T1 Image mode: remote fetch, cache, fit-to-tab picture | S1 S3 S6 S7 S8 | inline | 5264b6d |
 | T2 HTML Estructura + Fuente, SVG source toggle | S4 S5 | inline | 90f7ddf |
 | T4 `better-files` **Ver** entry (row menu + viewer bar) | S2 | inline | dff0fbb |
-| T3 HTML Página (headless browser on the remote) — deferred by L4 | S1 S5 | inline | |
+| T3 HTML Página (headless browser on the remote) | S1 S5 S10 | inline | |
 | T5 Docs (README, guía técnica) and verification | all | inline | bb77354 |
 | T6 Transport without Node builtins: local shell writes, JS hash and base64 | S1 S7 S8 S9 | inline | |
 | T7 Docs correction for the T6 transport | all | inline | |
+| T8 Docs for the Página mode | S10 | inline | |
 
 Slice record, one commit per work unit: T1 5264b6d (961 lines — the mod, its tests and
 this document together, because a mod is not reviewable apart from the tests that pin it);
@@ -136,4 +146,11 @@ T1, T2, T6 and T7 are therefore verified in the app. Still unverified: the Power
 the local transport (it only runs for a file on the app's own computer; this environment cannot
 execute it), a picture past the 50 MB cap, and the SVG **Ver código** toggle. T3 remains the
 only unimplemented task.
+
+L7 — "antes de PR, vamos con T3"
+
+Evidence — the renderer exists on a Debian dev machine: `chromium` at `/usr/bin/chromium`. The
+headless CLI draws with CSS/JS/fonts from `file://` and `--allow-file-access-from-files` (no
+server, no port, no tunnel); a page that `fetch()`es at runtime can still come up empty, which is
+why the mode is additive and the strip names the viewport it drew.
 

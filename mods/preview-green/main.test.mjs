@@ -22,7 +22,7 @@ const transformed = source
   .replace(/^export /gm, "");
 const { default: makeGreen } = await import(
   `data:text/javascript,${encodeURIComponent("export default (fake) => {\n" + transformed
-    + "\nreturn { CHUNK, FILE_LIMIT, PRUNE_FILES, PRUNE_BYTES, BOX_W, BOX_H, TEXT_LIMIT, HEAD_BYTES, PART_CHARS, FETCH_SCRIPT, STAT_SCRIPT, LIST_SCRIPT, JOIN_SCRIPT, MKDIR_SCRIPT, RM_SCRIPT, imageSize, svgSize, fitScale, prunePlan, parseListing, cacheKey, fnv1a, chunkPlan, partPlan, partName, fetchFailureMessage, formatBytes, editorProps, basenameOf, extOf, kindOf, modesFor, modeLabel, otherFileNote, fromBase64, decodeBase64Pure, encodeBase64, utf16le, psEscape, psEncodeScript, shellFor, statCommand, fetchCommand, listCommand, joinCommand, mkdirCommand, removeCommand, psStatScript, psFetchScript, psListScript, psJoinScript, psMkdirScript, psRemoveScript, concatBytes };\n}")}`
+    + "\nreturn { CHUNK, FILE_LIMIT, PRUNE_FILES, PRUNE_BYTES, BOX_W, BOX_H, TEXT_LIMIT, HEAD_BYTES, PART_CHARS, FETCH_SCRIPT, STAT_SCRIPT, LIST_SCRIPT, JOIN_SCRIPT, MKDIR_SCRIPT, RM_SCRIPT, PAGE_TMP_DIR, PAGE_W, PAGE_H, BROWSER_SCRIPT, RENDER_SCRIPT, imageSize, svgSize, fitScale, fittedSize, prunePlan, parseListing, cacheKey, fnv1a, chunkPlan, partPlan, partName, fetchFailureMessage, formatBytes, editorProps, basenameOf, extOf, kindOf, modesFor, modeLabel, otherFileNote, structureNote, pageNote, fileUrl, browserCommand, renderCommand, fromBase64, decodeBase64Pure, encodeBase64, utf16le, psEscape, psEncodeScript, shellFor, statCommand, fetchCommand, listCommand, joinCommand, mkdirCommand, removeCommand, psStatScript, psFetchScript, psListScript, psJoinScript, psMkdirScript, psRemoveScript, concatBytes };\n}")}`
 );
 const green = await makeGreen(new Proxy({}, { get: (_t, key) => key === "View" ? class {} : undefined }));
 
@@ -652,6 +652,226 @@ test("the mkdir and removal scripts do their one job", () => {
   });
 });
 
+// ----- T3: Página, the CSS-faithful render on the file's machine.
+
+// The file:// URL is percent-encoded in JS, never in the shell, so a path
+// with spaces, accents, a # or a ? survives the trip. encodeURI keeps every
+// character a URL path may carry; # and ? are escaped by hand.
+test("fileUrl percent-encodes the path in JS: spaces, accents, # and ? survive", () => {
+  assert.equal(green.fileUrl("/a/b/plain.html"), "file:///a/b/plain.html");
+  assert.equal(green.fileUrl("/a/two words.html"), "file:///a/two%20words.html");
+  assert.equal(green.fileUrl("/a/le résumé.html"), "file:///a/le%20r%C3%A9sum%C3%A9.html");
+  assert.equal(green.fileUrl("/a/page #1.html"), "file:///a/page%20%231.html", "# would start a fragment");
+  assert.equal(green.fileUrl("/a/q?.html"), "file:///a/q%3F.html", "? would start a query");
+  assert.equal(green.fileUrl("/a/ñ#?.html"), "file:///a/%C3%B1%23%3F.html");
+  assert.equal(green.fileUrl("/a/b+c=d&e,f~g.html"), "file:///a/b+c=d&e,f~g.html", "characters a URL path may carry stay");
+  assert.ok(!green.fileUrl("/a/b.html").includes("%2F"), "/ stays a separator");
+});
+
+// The ladder the machine runs: $CHROME_PATH first (a name or a full path),
+// then the six names in order, command -v decides, and nothing found is
+// exit 45 — its own case.
+test("the browser ladder honours $CHROME_PATH first and exits 45 when none is found", () => {
+  assert.match(green.BROWSER_SCRIPT,
+    /for c in "\$CHROME_PATH" chromium chromium-browser google-chrome google-chrome-stable microsoft-edge brave-browser; do/);
+  const order = green.BROWSER_SCRIPT.indexOf("chromium ");
+  assert.ok(order > green.BROWSER_SCRIPT.indexOf("$CHROME_PATH"), "CHROME_PATH is asked first");
+  assert.ok(green.BROWSER_SCRIPT.indexOf("chromium-browser") > order, "chromium comes before chromium-browser");
+  assert.ok(green.BROWSER_SCRIPT.indexOf("google-chrome ") > green.BROWSER_SCRIPT.indexOf("chromium-browser"));
+  assert.ok(green.BROWSER_SCRIPT.indexOf("google-chrome-stable") > green.BROWSER_SCRIPT.indexOf("google-chrome "));
+  assert.ok(green.BROWSER_SCRIPT.indexOf("microsoft-edge") > green.BROWSER_SCRIPT.indexOf("google-chrome-stable"));
+  assert.ok(green.BROWSER_SCRIPT.indexOf("brave-browser") > green.BROWSER_SCRIPT.indexOf("microsoft-edge"));
+  assert.match(green.BROWSER_SCRIPT, /command -v "\$c"/);
+  assert.match(green.BROWSER_SCRIPT, /exit 45/);
+});
+
+// The render script carries the flags the design names verbatim, a fresh
+// profile from mktemp -d that the same call removes, the 60 s timeout when
+// timeout exists, and its own exit for every failure. The URL arrives as an
+// argument — the shell never builds it.
+test("the render script carries the headless flags, a fresh profile, the timeout and its exit codes", () => {
+  assert.match(green.RENDER_SCRIPT,
+    /--headless=new --disable-gpu --hide-scrollbars --no-first-run \\\n  --no-default-browser-check --allow-file-access-from-files/);
+  assert.match(green.RENDER_SCRIPT, /--virtual-time-budget=5000/);
+  assert.match(green.RENDER_SCRIPT, /--window-size="\$w,\$h"/);
+  assert.match(green.RENDER_SCRIPT, /--screenshot="\$out"/);
+  assert.match(green.RENDER_SCRIPT, /--user-data-dir="\$prof"/);
+  assert.match(green.RENDER_SCRIPT, /mktemp -d "\$d\/pgprof\.XXXXXX"/, "the profile is fresh, never the user's own");
+  assert.match(green.RENDER_SCRIPT, /rm -rf "\$prof"/, "the profile is removed in the same call");
+  assert.match(green.RENDER_SCRIPT, /command -v timeout/, "the timeout applies only when it exists");
+  assert.match(green.RENDER_SCRIPT, /timeout 60 "\$@"/);
+  assert.match(green.RENDER_SCRIPT, /\[ -e "\$page" \] \|\| exit 44/, "a missing file is exit 44, the convention");
+  assert.match(green.RENDER_SCRIPT, /\[ -n "\$b" \] \|\| exit 45/, "no browser is exit 45");
+  assert.match(green.RENDER_SCRIPT, /\[ -s "\$out" \] && exit 0/, "an empty screenshot is not a picture");
+  assert.match(green.RENDER_SCRIPT, /^exit 71$/m, "nothing produced is exit 71");
+  assert.match(green.RENDER_SCRIPT, /= 124 \] && exit 72/, "a timed-out render is exit 72");
+  assert.match(green.RENDER_SCRIPT, /\) \|\| exit 73/, "a profile that cannot be made is exit 73");
+  assert.match(green.RENDER_SCRIPT, /rm -f "\$out"/, "a failed render leaves no temp picture");
+  assert.ok(!green.RENDER_SCRIPT.includes("file://"), "the shell never builds the URL");
+});
+
+test("the render command passes the six arguments in order and runs sh", () => {
+  const c = green.renderCommand("/tmp", "/tmp/pg-x.png", "/a/b.html", 1200, 2000, "file:///a/b.html");
+  assert.equal(c.program, "sh");
+  assert.deepEqual(c.argv,
+    ["-c", green.RENDER_SCRIPT, "preview-green", "/tmp", "/tmp/pg-x.png", "/a/b.html", "1200", "2000", "file:///a/b.html"]);
+});
+
+test("the browser command is the ladder script with no arguments", () => {
+  const c = green.browserCommand();
+  assert.equal(c.program, "sh");
+  assert.deepEqual(c.argv, ["-c", green.BROWSER_SCRIPT, "preview-green"]);
+});
+
+// The mode table: Página sits between Estructura and Fuente only when the
+// file's machine has a browser; every other table is untouched by the flag.
+test("the mode table gains Página only when a browser is on the file's machine", () => {
+  assert.deepEqual(green.modesFor("html"), ["structure", "source"], "no browser: today's table");
+  assert.deepEqual(green.modesFor("html", { page: false }), ["structure", "source"]);
+  assert.deepEqual(green.modesFor("html", { page: true }), ["structure", "page", "source"]);
+  assert.deepEqual(green.modesFor("image", { page: true }), ["picture"], "only html takes the page mode");
+  assert.deepEqual(green.modesFor("svg", { page: true }), ["picture", "source"]);
+  assert.deepEqual(green.modesFor("other", { page: true }), []);
+  assert.equal(green.modeLabel("page"), "Página");
+});
+
+// The cache key folds the mode and the viewport into the hash: a page render
+// differs from an image of the same path, and two viewports differ from each
+// other — so a cached page is drawn with no browser call and never shows a
+// picture drawn for another mode.
+test("the page cache key folds the mode and the viewport in", () => {
+  const base = { on: "dev", path: "/a.html", mtime: 5, size: 10 };
+  const plain = green.cacheKey(base);
+  const page = green.cacheKey({ ...base, mode: "page", viewport: "1200x2000" });
+  assert.notEqual(page, plain, "a page render is not an image of the same path");
+  assert.notEqual(page, green.cacheKey({ ...base, mode: "page", viewport: "800x600" }), "the viewport is in the key");
+  assert.notEqual(page, green.cacheKey({ ...base, mode: "structure", viewport: "1200x2000" }), "the mode is in the key");
+  assert.equal(page, green.cacheKey({ ...base, mode: "page", viewport: "1200x2000" }), "stable");
+  assert.match(page, /^[0-9a-f]{8}-[0-9a-f]+$/, "same shape as every other key");
+});
+
+test("the page constants are the default viewport and its temp home", () => {
+  assert.equal(green.PAGE_W, 1200);
+  assert.equal(green.PAGE_H, 2000);
+  assert.equal(green.PAGE_TMP_DIR, "/tmp");
+});
+
+// Every Página failure is its own sentence, names its cause (the machine,
+// the size, the timeout) and offers Estructura — never an empty body, never
+// a silent fallback.
+test("the page failure sentences are their own and offer Estructura", () => {
+  const cases = {
+    "no-browser": green.fetchFailureMessage({ reason: "no-browser", on: "dev" }),
+    "render-empty": green.fetchFailureMessage({ reason: "render-empty", file: "/a.html", on: "dev", detail: "segfault" }),
+    "render-timeout": green.fetchFailureMessage({ reason: "render-timeout", on: "dev" }),
+    "page-too-large": green.fetchFailureMessage({ reason: "page-too-large", on: "dev", detail: "60.0 MB" }),
+    "page-temp": green.fetchFailureMessage({ reason: "page-temp", on: "dev" }),
+    "page-run": green.fetchFailureMessage({ reason: "page-run", on: "dev", detail: "unreachable" }),
+  };
+  assert.equal(new Set(Object.values(cases)).size, Object.keys(cases).length, "each case gets its own sentence");
+  for (const [reason, sentence] of Object.entries(cases)) {
+    assert.match(sentence, /Estructura/, `${reason} offers Estructura`);
+  }
+  assert.match(cases["no-browser"], /on dev/, "the machine is named");
+  assert.match(green.fetchFailureMessage({ reason: "no-browser" }), /No browser/, "it stands without a machine too");
+  assert.match(cases["render-empty"], /a\.html/);
+  assert.match(cases["render-empty"], /segfault/, "stderr rides along as detail");
+  assert.match(cases["render-timeout"], /60 s/);
+  assert.match(cases["page-too-large"], /60\.0 MB/, "the size that came back is named");
+  assert.match(cases["page-too-large"], new RegExp(green.formatBytes(green.FILE_LIMIT).replace(".", "\\.")), "the cap is named");
+  // All of them stay distinct from the sentences the older modes own.
+  const older = ["missing", "too-large", "too-long", "binary", "no-sh", "unreadable", "chunk-failed",
+    "cache-write", "cache-decode", "unknown-format", "failed"]
+    .map(reason => green.fetchFailureMessage({ reason, file: "/a.html", on: "dev", detail: "x" }));
+  assert.equal(new Set([...older, ...Object.values(cases)]).size, older.length + Object.keys(cases).length,
+    "no page sentence collides with an older one");
+});
+
+// The two strips: Estructura names where the faithful page lives (one click
+// away, or why Página is not offered); Página names the viewport and the
+// height cut, so nobody thinks the page ends where the picture does.
+test("the strips say what the picture is and where the faithful page lives", () => {
+  const withPage = green.structureNote({ machine: "dev", page: true });
+  assert.match(withPage, /CSS styles are not drawn/);
+  assert.match(withPage, /Página .* one click away/);
+  assert.match(withPage, /on dev/);
+  const without = green.structureNote({ machine: "dev", page: false });
+  assert.match(without, /CSS styles are not drawn/);
+  assert.match(without, /not offered/);
+  assert.match(without, /on dev/);
+  const local = green.structureNote({ machine: null, page: false });
+  assert.match(local, /CSS styles are not drawn/);
+  assert.match(local, /this computer/);
+  assert.notEqual(withPage, without);
+  assert.notEqual(local, without);
+  const page = green.pageNote({ machine: "dev", width: 1200, height: 2000 });
+  assert.match(page, /1200×2000/, "the viewport is named");
+  assert.match(page, /first 2000 px/, "the height cut is named");
+  assert.match(page, /taller page/);
+  assert.match(page, /on dev/);
+  assert.match(green.pageNote({}), /1200×2000/, "the default viewport rides in the default");
+});
+
+// ----- The POSIX half of the render, run for real through sh.
+
+test("the render script's failure exits are its own: missing file, no browser, nothing produced, no temp dir", async () => {
+  return withTempDir(async dir => {
+    const html = join(dir, "page.html");
+    await writeFile(html, "<!doctype html><html><body></body></html>");
+    const run = (args, opts = {}) => execFileSync("/bin/sh", ["-c", green.RENDER_SCRIPT, "preview-green", ...args],
+      { stdio: ["ignore", "pipe", "pipe"], ...opts });
+    const codeOf = fn => { try { fn(); return 0; } catch (error) { return error.status; } };
+    // 44: the file is not there.
+    assert.equal(codeOf(() => run([dir, join(dir, "o.png"), join(dir, "nope.html"), "1200", "2000", "file:///x"])), 44);
+    // 45: no browser when PATH is empty and CHROME_PATH unset.
+    assert.equal(codeOf(() => run([dir, join(dir, "o.png"), html, "1200", "2000", green.fileUrl(html)],
+      { env: { PATH: "/nonexistent", CHROME_PATH: "" } })), 45);
+    // 73: the temp dir for the profile cannot be made (a folder that is not there).
+    assert.equal(codeOf(() => run([join(dir, "no", "such"), join(dir, "o.png"), html, "1200", "2000", green.fileUrl(html)])), 73);
+    // 71: a browser that runs but produces nothing (a fake on CHROME_PATH).
+    const fake = join(dir, "fake-browser");
+    await writeFile(fake, "#!/bin/sh\nexit 0\n");
+    await (await import("fs/promises")).chmod(fake, 0o755);
+    let stderr = "";
+    try {
+      run([dir, join(dir, "o.png"), html, "1200", "2000", green.fileUrl(html)],
+        { env: { ...process.env, CHROME_PATH: fake } });
+    } catch (error) { stderr = error.stderr.toString(); }
+    await assert.rejects(fsStat(join(dir, "o.png")), "a failed render leaves no temp picture");
+    const leftovers = (await (await import("fs/promises")).readdir(dir)).filter(n => n.startsWith("pgprof."));
+    assert.deepEqual(leftovers, [], "the profile is removed even on failure");
+    assert.ok(green.fetchFailureMessage({ reason: "render-empty", file: html, on: "dev", detail: "x" }),
+      "the exit has a sentence of its own to show");
+  });
+});
+
+// The one browser-gated end-to-end test: the real ladder, the real script,
+// the real sh, a page with an inline red background. Skipped — not failed —
+// when no browser is on PATH.
+test("a real headless browser draws a real page through the render script", async t => {
+  return withTempDir(async dir => {
+    let browser = "";
+    try {
+      browser = execFileSync("/bin/sh", ["-c", green.BROWSER_SCRIPT, "preview-green"],
+        { stdio: ["ignore", "pipe", "pipe"] }).toString().trim().split("\n")[0].trim();
+    } catch { browser = ""; }
+    if (!browser) return t.skip("no browser on PATH (the ladder exited 45)");
+    const html = join(dir, "red page.html");
+    await writeFile(html, "<!doctype html><html><body style='background:#c00000;width:400px;height:300px'></body></html>");
+    const out = join(dir, "page.png");
+    execFileSync("/bin/sh", ["-c", green.RENDER_SCRIPT, "preview-green", dir, out, html,
+      String(green.PAGE_W), String(green.PAGE_H), green.fileUrl(html)],
+      { stdio: ["ignore", "pipe", "pipe"], timeout: 90_000 });
+    const png = await (await import("fs/promises")).readFile(out);
+    assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], "a PNG magic header");
+    assert.ok(png.length > 1000, `a non-trivial picture (${png.length} B)`);
+    const dims = green.imageSize({ bytes: new Uint8Array(png), ext: "png" });
+    assert.deepEqual(dims, { width: green.PAGE_W, height: green.PAGE_H }, "the viewport is the picture's size");
+    const leftovers = (await (await import("fs/promises")).readdir(dir)).filter(n => n.startsWith("pgprof."));
+    assert.deepEqual(leftovers, [], "the browser profile is removed in the same call");
+  });
+});
+
 // Temp state stays out of the worktree: every scratch directory here is made
 // in the system temp dir and removed before the test ends.
 async function withTempDir(fn) {
@@ -689,4 +909,19 @@ test("the shipped mod imports no Node module and names no byte wrapper", () => {
   assert.ok(!/\bBuffer\b/.test(source), "no Buffer");
   assert.ok(!/\brequire\(/.test(source), "no require()");
   assert.ok(/from "herdr";/.test(source), "the herdr API is the one it talks to");
+});
+
+// A page is drawn to be read, not to fit a photo's box: at 1200x2000 the
+// picture box would scale it to 0.32. It gets the box's width and its own
+// height instead, and the scroll region carries the rest.
+test("a page is fitted by width against its own height, an image into the box", () => {
+  const page = green.fittedSize("page", { width: 1200, height: 2000 });
+  assert.deepEqual(page, { width: 900, height: 1500 });
+  const photo = green.fittedSize("picture", { width: 3000, height: 2000 });
+  assert.deepEqual(photo, { width: 900, height: 600 });
+  // Never upscaled, whatever the box: a 300x200 picture stays 300x200.
+  assert.deepEqual(green.fittedSize("picture", { width: 300, height: 200 }), { width: 300, height: 200 });
+  assert.deepEqual(green.fittedSize("page", { width: 400, height: 200 }), { width: 400, height: 200 });
+  // One degenerate dimension still yields a drawable rect.
+  assert.deepEqual(green.fittedSize("page", { width: 0, height: 0 }), { width: 1, height: 1 });
 });

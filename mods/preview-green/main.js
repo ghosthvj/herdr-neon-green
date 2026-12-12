@@ -39,11 +39,23 @@
 //   - The cache prune lists the folder through the local shell too (there is
 //     no directory API to call) and hands the listing to the same pure plan.
 //
-// This is T2: image mode (T1) plus HTML and SVG text. An .html/.htm/.xhtml
-// file opens as Estructura — Herdr's own TextView.html, the rich-text render
-// (headings, lists, tables, links), with no CSS by design; the body says so in
-// one line, and a CSS-faithful page stays T3, a headless browser on the
-// remote, still pending. Estructura switches to Fuente, the same text with
+// This is T3: image mode (T1), HTML and SVG text (T2), and the CSS-faithful
+// page (T3). An .html/.htm/.xhtml file opens as Estructura — Herdr's own
+// TextView.html, the rich-text render (headings, lists, tables, links), with
+// no CSS by design. When the file's machine has a browser, the tab instead
+// opens as Página: a headless browser THERE — never on the app's computer,
+// which cannot see the page's assets and must not start a browser — draws the
+// document at a 1200×2000 viewport into a PNG, and the picture comes back
+// through the same chunked transport an image uses. The browser is looked for
+// once per open with one sh call (the chromium / chromium-browser /
+// google-chrome / google-chrome-stable / microsoft-edge / brave-browser
+// ladder, $CHROME_PATH first); the render runs with a fresh profile from
+// mktemp -d that the same call removes, a 60 s timeout when timeout exists,
+// and the file:// URL percent-encoded in JS so a path with spaces, accents,
+// a # or a ? survives. Without a browser the document still opens in
+// Estructura and the strip says why Página is not offered; every Página
+// failure names its cause and points at Estructura, never an empty panel.
+// Estructura switches to Fuente, the same text with
 // syntax colors, and an .svg — which still opens as a picture — carries a
 // Ver código button to that same source view. Any other file gets one
 // sentence naming what it is and pointing at Edit in the same Files row: this
@@ -73,7 +85,9 @@
 // the text itself is cached through writeTextFile.
 //
 // The cache lives in <appHome>/data/preview-green/, keyed by
-// FNV-1a(machine, path, mtime, size): an unchanged file is drawn from cache
+// FNV-1a(machine, path, mtime, size) — and, for a page render, the mode and
+// the viewport ride in the hash too, because a page is not an image of the
+// same path: an unchanged file is drawn from cache
 // and not a byte is fetched again; a changed mtime re-fetches. It is `data/`,
 // never `mods/`, because a write under mods/ reloads the mod. `image()` is
 // handed the app-home-relative path; the shell gets the absolute one. The
@@ -193,6 +207,78 @@ for n in "$@"; do
   rm -f -- "$d/$n" || bad=1
 done
 exit $bad`;
+
+// ----- The Página render (T3): the browser is looked for once per open on
+// ----- the file's machine, and the picture it draws comes back as bytes.
+
+// Where a render's temp files live on the file's machine: the mod picks the
+// directory, the render script makes the fresh profile and the PNG under it,
+// and the mod's own removal script takes the PNG back after the fetch — or
+// the script itself takes it when the render failed.
+export const PAGE_TMP_DIR = "/tmp";
+
+// The viewport a page is drawn at: wide enough to read, tall enough that a
+// normal document fits. A taller page is cut at this height, and the strip
+// says so — the picture is the first PAGE_H px, not the whole page.
+export const PAGE_W = 1200;
+export const PAGE_H = 2000;
+
+// The browser ladder, machine side: $CHROME_PATH — a name or a full path — is
+// honoured first, then the first name command -v finds is printed. Exit 45
+// says none was found, its own case; the answer decides the default mode.
+export const BROWSER_SCRIPT = `for c in "$CHROME_PATH" chromium chromium-browser google-chrome google-chrome-stable microsoft-edge brave-browser; do
+  [ -n "$c" ] || continue
+  p=$(command -v "$c" 2>/dev/null) || continue
+  printf '%s\\n' "$p"
+  exit 0
+done
+exit 45`;
+
+// The render, machine side: the same ladder finds the browser (the detection
+// ran a moment ago; this call re-checks rather than trust a stale answer), a
+// fresh profile is made under the given directory with mktemp -d — never the
+// user's own — and is removed in this same call on every path. The URL
+// arrives already percent-encoded from the mod; the shell never builds it.
+// The 60 s timeout applies when timeout exists and is skipped when it does
+// not. A failed render leaves no picture behind. Exit 44 names a missing
+// file (the convention), 45 a missing browser, 71 a missing or empty
+// screenshot, 72 a render that outlived the timeout, 73 a profile that could
+// not be made.
+export const RENDER_SCRIPT = `d=$1; out=$2; page=$3; w=$4; h=$5; url=$6
+[ -e "$page" ] || exit 44
+b=
+for c in "$CHROME_PATH" chromium chromium-browser google-chrome google-chrome-stable microsoft-edge brave-browser; do
+  [ -n "$c" ] || continue
+  b=$(command -v "$c" 2>/dev/null) || continue
+  [ -n "$b" ] && break
+done
+[ -n "$b" ] || exit 45
+prof=$(mktemp -d "$d/pgprof.XXXXXX") || exit 73
+rm -f "$out"
+set -- "$b" --headless=new --disable-gpu --hide-scrollbars --no-first-run \\
+  --no-default-browser-check --allow-file-access-from-files \\
+  --user-data-dir="$prof" --virtual-time-budget=5000 \\
+  --window-size="$w,$h" --screenshot="$out" "$url"
+if command -v timeout >/dev/null 2>&1; then
+  timeout 60 "$@"
+else
+  "$@"
+fi
+status=$?
+rm -rf "$prof"
+[ -s "$out" ] && exit 0
+rm -f "$out"
+[ "$status" = 124 ] && exit 72
+exit 71`;
+
+// The file:// URL for the render, percent-encoded here in JS — never in the
+// shell — so a path with spaces, accents, a # or a ? survives. encodeURI
+// keeps every character a URL path may carry (and UTF-8-escapes the rest);
+// the two that would cut the path short — # starts a fragment, ? starts a
+// query — are escaped by hand.
+export function fileUrl(path) {
+  return encodeURI("file://" + path).replace(/#/g, "%23").replace(/\?/g, "%3F");
+}
 
 // ----- The Windows side: PowerShell 5.1, one script per operation, every
 // ----- variable embedded in the script text (single quotes doubled) so the
@@ -332,6 +418,17 @@ export function removeCommand(dir, names, platform = null) {
   return shCommand(RM_SCRIPT, [dir, ...names]);
 }
 
+// The browser look-up for Página: one sh call, on the file's machine.
+export function browserCommand() {
+  return shCommand(BROWSER_SCRIPT, []);
+}
+
+// The page render: the mod names the temp dir, the picture path, the file,
+// the viewport and the already-encoded URL — the shell builds nothing.
+export function renderCommand(dir, out, page, w, h, url) {
+  return shCommand(RENDER_SCRIPT, [dir, out, page, String(w), String(h), url]);
+}
+
 // ----- Base64 and bytes in plain JS: btoa to encode (proven in the live
 // ----- app), atob or a pure decoder to read, never a byte-wrapper type.
 
@@ -421,7 +518,7 @@ export function extOf(file) {
 
 // The kinds a file sorts into, by extension alone. `image` is what T1 parses
 // a natural size for; `svg` is its own kind because it is text that also
-// draws; `html` is the two-mode document; everything else gets one sentence.
+// draws; `html` is the multi-mode document; everything else gets one sentence.
 export const IMAGE_EXTS = ["png", "jpg", "jpeg", "gif", "webp"];
 export const HTML_EXTS = ["html", "htm", "xhtml"];
 
@@ -434,12 +531,15 @@ export function kindOf(file) {
 }
 
 // The modes a kind can be shown as, in order — the first is the one the tab
-// opens in. `other` offers no mode at all: its body is one sentence.
-export function modesFor(kind) {
+// opens in. `other` offers no mode at all: its body is one sentence. An html
+// gains Página between Estructura and Fuente only when the file's machine has
+// a browser ({ page: true }); without one today's two-mode table stands, and
+// the tab still opens in Estructura.
+export function modesFor(kind, { page = false } = {}) {
   switch (kind) {
     case "image": return ["picture"];
     case "svg": return ["picture", "source"];
-    case "html": return ["structure", "source"];
+    case "html": return page ? ["structure", "page", "source"] : ["structure", "source"];
     default: return [];
   }
 }
@@ -451,6 +551,7 @@ export function modeLabel(id, kind = "html") {
   switch (id) {
     case "picture": return kind === "svg" ? "Ver imagen" : "Imagen";
     case "structure": return "Estructura";
+    case "page": return "Página";
     case "source": return kind === "svg" ? "Ver código" : "Fuente";
     default: return id;
   }
@@ -462,6 +563,26 @@ export function otherFileNote(file) {
   const ext = extOf(file);
   const what = ext ? `a .${ext} file` : "a file without an extension";
   return `This is ${what} — this preview shows pictures, SVG and HTML only; to change it, use Edit in the same Files row`;
+}
+
+// The Estructura strip: CSS is not drawn here, and the sentence says where
+// the faithful page lives instead — one click away when that machine has a
+// browser, otherwise why Página is not offered.
+export function structureNote({ machine = null, page = false } = {}) {
+  if (page) {
+    return `Structure only — CSS styles are not drawn. Página draws it with the browser on ${machine}, one click away`;
+  }
+  if (machine) {
+    return `Structure only — CSS styles are not drawn. Página is not offered: no browser to draw pages was found on ${machine}`;
+  }
+  return "Structure only — CSS styles are not drawn. Página runs the browser on the machine the file lives on, and this file lives on this computer";
+}
+
+// The Página strip: what the picture is, the viewport it was drawn at, and
+// the height cut — a taller page continues past the picture, it does not end
+// there.
+export function pageNote({ machine = null, width = PAGE_W, height = PAGE_H } = {}) {
+  return `A picture of the page as the browser on ${machine ?? "its machine"} drew it at ${width}×${height} — the first ${height} px of it; a taller page continues past the picture`;
 }
 
 // The editor's token colors out of the theme, so a theme switch follows — the
@@ -488,9 +609,11 @@ export function fnv1a(text) {
 
 // The cache key: machine, path, mtime and size joined with NUL so no field
 // can bleed into the next, hashed with FNV-1a, plus the size in hex — a cache
-// file name reads <hash>-<sizehex>.<ext>.
-export function cacheKey({ on = null, path, mtime, size }) {
-  return `${fnv1a([on ?? "", path, mtime, size].join("\0"))}-${Number(size).toString(16)}`;
+// file name reads <hash>-<sizehex>.<ext>. A page render folds its mode and
+// viewport into the same hash: a page is not an image of the same path, and
+// two viewports are two different pictures.
+export function cacheKey({ on = null, path, mtime, size, mode = null, viewport = null }) {
+  return `${fnv1a([on ?? "", path, mtime, size, mode ?? "", viewport ?? ""].join("\0"))}-${Number(size).toString(16)}`;
 }
 
 // The chunk reads for a whole file: [start, count) slices of CHUNK bytes.
@@ -564,6 +687,14 @@ export function fetchFailureMessage({ reason, file = "", on = null, detail = nul
     case "cache-write": return `A copy of ${file}${where} for the cache could not be written${detail ? ` (${detail})` : ""}, so the preview is not shown`;
     case "cache-decode": return `The copy of ${file}${where} could not be put together from its parts${detail ? ` (${detail})` : ""}, so the preview is not shown`;
     case "unknown-format": return `The natural size of ${file} could not be read from its header, and drawing it would stretch it, so it is not shown`;
+    case "no-browser": return on
+      ? `No browser to draw pages was found on ${on}, so Página is not offered — Estructura and Fuente still show the document`
+      : `No browser to draw pages was found, so Página is not offered — Estructura and Fuente still show the document`;
+    case "render-empty": return `The browser on ${on} ran but produced no picture of ${file}${detail ? ` (${detail})` : ""} — switch to Estructura to read it`;
+    case "render-timeout": return `Drawing the page on ${on} took past the 60 s the render allows, so it is not shown — switch to Estructura to read it`;
+    case "page-too-large": return `The page rendered to ${detail}, past the ${formatBytes(FILE_LIMIT)} a preview fetches, so it is not shown — switch to Estructura to read it`;
+    case "page-temp": return `No temporary folder could be made on ${on} to render the page, so it is not shown — switch to Estructura to read it`;
+    case "page-run": return `The page could not be rendered on ${on}${detail ? ` (${detail})` : ""}, so it is not shown — switch to Estructura to read it`;
     default: return `${file}${where} could not be previewed${detail ? ` — ${detail}` : ""}`;
   }
 }
@@ -685,6 +816,21 @@ export function imageSize({ bytes = null, text = null, ext = "" }) {
 
 // The scale that fits the picture into the nominal box, capped at 1:1 —
 // never an upscale, never a distortion (both axes take the same scale).
+// The drawn size of a ready picture. A page is a tall document, not a photo:
+// squeezing 1200x2000 into the 900x640 picture box would scale it to 0.32 and
+// leave the text unreadable. So a page is fitted to the box's width against its
+// own height — one scale, never more than 1:1 — and the scroll region shows the
+// rest of the document.
+export function fittedSize(mode, dims, boxW = BOX_W, boxH = BOX_H, pageH = PAGE_H) {
+  const scale = mode === "page"
+    ? fitScale(dims.width, dims.height, boxW, pageH)
+    : fitScale(dims.width, dims.height, boxW, boxH);
+  return {
+    width: Math.max(1, Math.round(dims.width * scale)),
+    height: Math.max(1, Math.round(dims.height * scale)),
+  };
+}
+
 export function fitScale(width, height, boxW = BOX_W, boxH = BOX_H) {
   if (!(width > 0 && height > 0)) return 0;
   return Math.min(boxW / width, boxH / height, 1);
@@ -784,6 +930,13 @@ export default class PreviewGreen extends View {
     this.dims = null;                // { width, height } from the header
     this.kind = null;                // image | svg | html | other, by extension
     this.mode = null;                // the mode id in use, modesFor(kind)[0] by default
+    this.defaultMode = null;         // the mode the tab opened with, before Página's upgrade
+    this.browser = null;             // the browser found on the file's machine, for Página
+    this.canPage = false;            // whether Página is offered this open
+    this.pageRel = null;             // the cached page picture, app-home-relative
+    this.pageDims = null;            // { width, height } of the page picture
+    this.mtime = null;               // the file's epoch mtime, in the page cache key
+    this.loadNote = null;            // a loading sentence of its own (the page render)
     this.text = null;                // the document text behind source/structure
     this.editor = null;              // the retained read-only EditorState of Fuente
     this.size = null; this.total = null;
@@ -820,8 +973,12 @@ export default class PreviewGreen extends View {
     this.state = "loading"; this.reason = null; this.rel = null; this.dims = null;
     this.editor?.release(); this.editor = null;
     this.text = null;
+    this.browser = null; this.canPage = false;
+    this.pageRel = null; this.pageDims = null;
+    this.mtime = null; this.loadNote = null;
     this.kind = kindOf(file);
     this.mode = modesFor(this.kind)[0] ?? null;
+    this.defaultMode = this.mode;
     this.size = null; this.total = null; this.loaded = 0; this.chunkTotal = 0; this.chunkDone = 0;
     const token = ++this.seq;
     cx.spawn(async cx => {
@@ -912,7 +1069,7 @@ export default class PreviewGreen extends View {
     } else if (this.kind !== "other" && size > FILE_LIMIT) {
       this.fail("too-large", formatBytes(size)); cx.notify(); return;
     }
-    this.total = size; this.size = size;
+    this.total = size; this.size = size; this.mtime = mtime;
     cx.notify();
 
     // Anything this mod does not preview: no fetch, one sentence naming the
@@ -936,7 +1093,34 @@ export default class PreviewGreen extends View {
       if (token !== this.seq) return;
       if (text === null) { this.fail("missing", null); cx.notify(); return; }
       if (text.includes("\0")) { this.fail("binary", null); cx.notify(); return; }
-      this.text = text; this.state = "ready";
+      this.text = text;
+
+      // The browser for Página is looked for once per open, on the file's
+      // machine, with one sh call; the answer decides the default mode. A
+      // file on the app's own computer gets no browser call at all — pages
+      // are drawn where the file and its assets live, and the rule forbids
+      // starting a browser here.
+      this.browser = null;
+      if (on) {
+        try {
+          const r = await this.runCommand(browserCommand(), on);
+          this.browser = r.code === 0
+            ? (r.stdout.split("\n").find(line => line.trim()) ?? "").trim() || null
+            : null;                       // exit 45: none was found
+        } catch { this.browser = null; }  // no sh there: Estructura still stands
+      }
+      if (token !== this.seq) return;
+      this.canPage = Boolean(this.browser);
+      cx.notify();
+
+      // The default mode upgrades to Página when that machine has a browser —
+      // only while the user has not already chosen a mode themselves.
+      if (this.canPage && this.mode === this.defaultMode) this.mode = "page";
+      if (this.mode === "page") {
+        await this.renderPage(token, cx);
+        return;
+      }
+      this.state = "ready";
       cx.notify(); return;
     }
 
@@ -1097,13 +1281,117 @@ export default class PreviewGreen extends View {
     } catch { /* pruning is best-effort */ }
   }
 
+  // ----- The Página render (T3) -----
+
+  // A headless browser on the file's machine draws the document at the fixed
+  // viewport into a PNG, and the picture comes back through the same chunked
+  // transport an image uses and lands in the same cache, the mode and the
+  // viewport folded into its key. A cached page renders with no browser call
+  // — the stat that opened the tab is the only mtime/size look at the file.
+  async renderPage(token, cx) {
+    const file = this.file, on = this.target;
+    const platform = currentPlatform();
+    const w = PAGE_W, h = PAGE_H;
+    const key = cacheKey({ on, path: file, mtime: this.mtime, size: this.size, mode: "page", viewport: `${w}x${h}` });
+    const cacheDir = `${appHome()}/data/preview-green`;
+    const rel = `data/preview-green/${key}.png`;
+    this.state = "loading";
+    this.loadNote = on ? `Rendering the page with the browser on ${on}…` : "Rendering the page…";
+    cx.notify();
+
+    // A cached page renders with no browser call at all: the local copy is
+    // measured from its header and drawn straight away.
+    try {
+      const head = await this.readBytes(`${appHome()}/${rel}`, 0, HEAD_BYTES, null, platform);
+      const dims = head.length ? imageSize({ bytes: head, ext: "png" }) : null;
+      if (dims) {
+        if (token !== this.seq) return;
+        this.pageRel = rel; this.pageDims = dims;
+        this.rel = rel; this.dims = dims;
+        this.state = "ready"; this.loadNote = null;
+        cx.notify(); return;
+      }
+    } catch { /* a miss: the browser draws below */ }
+    if (token !== this.seq) return;
+
+    // The mod owns the temp name — a suffix no other tab can pick — and the
+    // same removal script takes it back on every path below.
+    const tmpName = `pg-${key}-${Math.random().toString(36).slice(2, 8)}.png`;
+    const tmpOut = `${PAGE_TMP_DIR}/${tmpName}`;
+    const clean = () => this.runCommand(removeCommand(PAGE_TMP_DIR, [tmpName], null), on).catch(() => {});
+    let r;
+    try {
+      r = await this.runCommand(renderCommand(PAGE_TMP_DIR, tmpOut, file, w, h, fileUrl(file)), on);
+    } catch (error) {
+      if (token !== this.seq) return;
+      this.fail("page-run", String(error?.message ?? error)); cx.notify(); return;
+    }
+    if (token !== this.seq) { await clean(); return; }
+    if (r.code === 44) { await clean(); this.fail("missing", null); cx.notify(); return; }
+    if (r.code === 45) { await clean(); this.fail("no-browser", null); cx.notify(); return; }
+    if (r.code === 72) { await clean(); this.fail("render-timeout", null); cx.notify(); return; }
+    if (r.code === 73) { await clean(); this.fail("page-temp", null); cx.notify(); return; }
+    if (r.code !== 0) {
+      await clean();
+      this.fail("render-empty", r.stderr.trim() || `the render script exited ${r.code}`);
+      cx.notify(); return;
+    }
+
+    // The PNG's size gates before a byte is fetched — the picture cap
+    // applies to a page like any picture.
+    let info;
+    try {
+      info = await this.statPath(tmpOut, on, null);
+    } catch (error) {
+      await clean();
+      if (token !== this.seq) return;
+      this.fail("render-empty", error?.message ?? "the picture could not be stated");
+      cx.notify(); return;
+    }
+    if (token !== this.seq) { await clean(); return; }
+    if (info.size > FILE_LIMIT) {
+      await clean();
+      this.fail("page-too-large", formatBytes(info.size)); cx.notify(); return;
+    }
+    let bytes;
+    try {
+      bytes = await this.readWhole(tmpOut, info.size, on, null);
+    } catch (error) {
+      await clean();
+      if (token !== this.seq) return;
+      if (error?.kind === "missing") this.fail("missing", null);
+      else if (!error?.kind) this.fail("page-run", "the transport did not run");
+      else this.fail("chunk-failed", error?.message ?? null);
+      cx.notify(); return;
+    }
+    if (token !== this.seq) return;
+    await clean();
+    if (token !== this.seq) return;
+    const dims = imageSize({ bytes, ext: "png" });
+    if (!dims) {
+      this.fail("render-empty", "the picture that came back could not be measured");
+      cx.notify(); return;
+    }
+    const write = await this.cacheWritePicture(cacheDir, key, "png", bytes, platform);
+    if (token !== this.seq) return;
+    if (write) { this.fail(write.reason, write.detail ?? null); cx.notify(); return; }
+    await this.prune(cacheDir, platform);
+    if (token !== this.seq) return;
+    this.pageRel = rel; this.pageDims = dims;
+    this.rel = rel; this.dims = dims;
+    this.state = "ready"; this.loadNote = null;
+    cx.notify();
+  }
+
   // ----- Modes -----
 
   // A mode switch from the bar. Entering the source view builds the retained
   // read-only editor state here — a live host call, never in render — and
-  // only once: Fuente and Ver código share the same state.
+  // only once: Fuente and Ver código share the same state. Entering Página
+  // draws the cached picture when there is one, and otherwise starts the
+  // render under its own token, so a reopen cannot write into a dead tab.
   setMode(id, cx) {
-    if (!modesFor(this.kind).includes(id) || id === this.mode) return;
+    if (!modesFor(this.kind, { page: this.canPage }).includes(id) || id === this.mode) return;
     this.mode = id;
     if (id === "source" && !this.editor && this.text !== null) {
       this.editor = EditorState.new({
@@ -1113,6 +1401,27 @@ export default class PreviewGreen extends View {
         line_numbers: true,
         syntax: sourceColors(theme()),
       });
+    }
+    if (id === "page") {
+      if (this.pageRel) {
+        this.rel = this.pageRel; this.dims = this.pageDims;
+        this.state = "ready"; this.loadNote = null;
+        cx.notify(); return;
+      }
+      this.state = "loading";
+      this.loadNote = this.target ? `Rendering the page with the browser on ${this.target}…` : "Rendering the page…";
+      cx.notify();
+      const token = ++this.seq;
+      cx.spawn(async child => {
+        try {
+          await this.renderPage(token, child);
+        } catch (error) {
+          if (token !== this.seq) return;
+          this.fail("failed", String(error?.message ?? error));
+          child.notify();
+        }
+      });
+      return;
     }
     cx.notify();
   }
@@ -1142,7 +1451,7 @@ export default class PreviewGreen extends View {
   // mode it leads to — Ver código over the picture, Ver imagen over the
   // source. Kinds with one or no modes get nothing.
   modeSwitch(t) {
-    const modes = modesFor(this.kind);
+    const modes = modesFor(this.kind, { page: this.canPage });
     if (this.kind === "svg" && modes.length > 1) {
       const other = modes.find(m => m !== this.mode) ?? modes[0];
       return h_flex().flex_none().gap(6).items_center()
@@ -1163,7 +1472,10 @@ export default class PreviewGreen extends View {
         .when(this.state === "error", el => el.child(this.chip(t, "not shown", t.muted)))
         .child(this.chip(t, this.target ?? "this computer", this.target ? t.accent : t.muted))
         .child(this.chip(t, "read-only", t.muted))
-        .when(this.state === "ready" && modesFor(this.kind ?? "").length > 0, el => el.child(this.modeSwitch(t))))
+        .when(modesFor(this.kind ?? "", { page: this.canPage }).length > 0
+          && (this.state === "ready"
+            || (this.state === "error" && this.kind === "html" && this.text !== null)),
+          el => el.child(this.modeSwitch(t))))
       .when(!this.file, el => el.child(div().flex_1()).child(this.chip(t, "no file", t.muted)));
   }
 
@@ -1172,6 +1484,7 @@ export default class PreviewGreen extends View {
       return this.note(t, "No file to preview yet — open one from a Files row with the Ver entry, and it lands here on a tab of its own");
     }
     if (this.state === "loading") {
+      if (this.loadNote) return this.note(t, this.loadNote);
       const chunks = this.chunkTotal ? `, chunk ${Math.min(this.chunkDone + 1, this.chunkTotal)} of ${this.chunkTotal}` : "";
       const progress = this.total !== null
         ? `Loading… ${formatBytes(this.loaded)} of ${formatBytes(this.total)}${chunks}`
@@ -1189,24 +1502,38 @@ export default class PreviewGreen extends View {
       if (!this.editor) return this.note(t, "The source view is still being built…");
       return Editor.new(this.editor).flex_1().min_h(0);
     }
+    // A page-mode html: the picture the browser on the file's machine drew,
+    // with the strip that names the viewport and the height cut, so nobody
+    // thinks the page ends where the picture does.
+    if (this.kind === "html" && this.mode === "page") {
+      if (!this.rel) return this.note(t, "The page is still being rendered…");
+      return v_flex().id("preview-green-page").flex_1().min_h(0)
+        .child(div().flex_none().px(14).py(6).border_b(1).border_color(t.border)
+          .text_size(11).text_color(t.muted)
+          .child(pageNote({ machine: this.target, width: PAGE_W, height: PAGE_H })))
+        .child(this.picture(t));
+    }
     // An html document in Estructura: Herdr's own rich-text render — headings,
-    // lists, tables, links — inside a scroll region, with the no-CSS line so
-    // nobody wonders why it looks plain.
+    // lists, tables, links — inside a scroll region, with the strip that says
+    // CSS is not drawn and where the faithful page lives instead.
     if (this.kind === "html") {
       return v_flex().id("preview-green-document").flex_1().min_h(0)
         .child(div().flex_none().px(14).py(6).border_b(1).border_color(t.border)
           .text_size(11).text_color(t.muted)
-          .child("Structure only — CSS styles are not drawn. A page with its own stylesheet needs a browser, which this preview does not start yet"))
+          .child(structureNote({ machine: this.target, page: this.canPage })))
         .child(v_flex().flex_1().min_h(0).p(14)
           .child(TextView.html("preview-green-structure", this.text).scrollable(true).selectable(true)));
     }
-    // Ready: the picture at its fitted size, inside a scroll region so a tab
-    // smaller than the picture can still see all of it.
-    const s = fitScale(this.dims.width, this.dims.height);
-    const rw = Math.max(1, Math.round(this.dims.width * s));
-    const rh = Math.max(1, Math.round(this.dims.height * s));
+    // Ready: the picture at its fitted size — an image, an svg, or a page.
+    return this.picture(t);
+  }
+
+  // The ready picture at its fitted size, inside a scroll region so a tab
+  // smaller than the picture can still see all of it.
+  picture(t) {
+    const { width, height } = fittedSize(this.mode, this.dims);
     return v_flex().id("preview-green-picture").flex_1().min_h(0).overflow_scroll().items_start()
-      .child(image(this.rel).w(rw).h(rh));
+      .child(image(this.rel).w(width).h(height));
   }
 
   note(t, text) {
