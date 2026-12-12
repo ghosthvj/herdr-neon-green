@@ -66,6 +66,11 @@ index.js 9, this document 87) in commit 5264b6d — a whole mod plus its own tes
 the work-unit rule keeps together rather than splitting a mod from the tests that pin it.
 T2, T4 and T5 each stay under the ~400-line slice.
 
+T4 record: shipped from the installer — asset group `preview` (the mod's three files in
+the embedded bundle, `--only preview`), the better-files **Ver** entries (patch ids
+`viewer-preview` in `views/viewer.js` and `preview` in `views/context-menu.js`), and
+VERSION 1.23 → 1.24.
+
 ## Log
 
 L1 — "puedes investigar en github si hay algun proyecto que nos permita visualizar imagenes (*.jpg, *.png, *.svg, etc) y archivos html, que al seleccionarlos en files se abran como los ficheros de texto!!"
