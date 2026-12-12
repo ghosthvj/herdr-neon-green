@@ -123,3 +123,17 @@ Evidence — the pattern that works today: `files-preview/fetch.js:43-47` calls
 `exec("sh", …)` with no `on` to stat a LOCAL absolute path, and `better-files` copies
 local pictures with a per-platform shell (`pickCopyImage(…, window()?.platform, …)`,
 `files/shell/windows.js` builds the PowerShell side).
+
+L6 — Verified live on the user's Windows box against a Debian remote `dev_machine`
+(2026-12-12), after `--only preview --force` installed the fixed mod:
+- a JPEG at `/my-proyects/cnc-times/design-id/HUTCHINSON_sign_CMN.jpg` drawn in the tab, bar
+  reading `dev_machine · read-only · Imagen`, footer `38.7 KB` and `read from dev_machine`;
+- `/my-proyects/cnc-times/design-cnc-times/05-supervisor-historial.html` in **Estructura**:
+  headings, links and the full 10-row table rendered, the "Structure only" strip shown, and
+  the `Estructura | Fuente` switch beside it.
+
+T1, T2, T6 and T7 are therefore verified in the app. Still unverified: the PowerShell half of
+the local transport (it only runs for a file on the app's own computer; this environment cannot
+execute it), a picture past the 50 MB cap, and the SVG **Ver código** toggle. T3 remains the
+only unimplemented task.
+
