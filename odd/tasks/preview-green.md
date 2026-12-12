@@ -56,8 +56,8 @@ chunk each show their own sentence.
 | ID | Specs | Route | Commit |
 |---|---|---|---|
 | T1 Image mode: remote fetch, cache, fit-to-tab picture | S1 S3 S6 S7 S8 | inline | 5264b6d |
-| T2 HTML Estructura + Fuente, SVG source toggle | S4 S5 | inline | |
-| T4 `better-files` **Ver** entry (row menu + viewer bar) | S2 | inline | |
+| T2 HTML Estructura + Fuente, SVG source toggle | S4 S5 | inline | 90f7ddf |
+| T4 `better-files` **Ver** entry (row menu + viewer bar) | S2 | inline | dff0fbb |
 | T3 HTML Página (headless browser on the remote) — deferred by L4 | S1 S5 | inline | |
 | T5 Docs (README, guía técnica) and verification | all | inline | |
 

@@ -13,7 +13,7 @@
 // as a picture — carries a Ver código button to that same source view. Any
 // other file gets one sentence naming what it is and pointing at Edit in the
 // same Files row: this mod is not a generic viewer. The Ver entry in
-// better-files is T4 and is not here yet.
+// better-files ships with the installer and opens this tab (T4).
 //
 // Why an Editor for a read-only view: the source mode colors syntax with
 // EditorState's language/syntax options, and no other API in the kit colors
