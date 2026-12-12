@@ -254,6 +254,8 @@ Qué abre según la extensión, y los modos del selector de la barra:
 | `html htm xhtml` | Estructura / Página / Fuente | **Estructura** la dibuja con el render de texto enriquecido de Herdr —títulos, listas, tablas, links—, **Página** la dibuja con el navegador de la máquina del archivo —CSS, JS y fuentes— y la muestra como imagen, y **Fuente** muestra el markup con colores |
 | cualquier otra | — | Una frase que nombra el archivo y manda a **Edit** en la misma fila |
 
+Toda imagen —Imagen, SVG y también **Página**— tiene zoom: **Ajustar** la mete en la caja de la pestaña sin pasar de 1:1, **1:1** la dibuja a su tamaño natural, y los pasos **− / +** (0,5 · 0,75 · 1 · 1,25 · 1,5 · 2) escalan esa misma captura, con el porcentaje en la barra.
+
 Toda lectura corre en la máquina donde vive el archivo —la `on` de los props, si no la del space de la
 pestaña—: `exec("sh", …, { on })` para los bytes de una imagen y `readTextFile(path, { on })` para el
 texto de un HTML o un SVG, como el editor. Lo bajado se escribe en la caché del home de Herdr, en el
@@ -276,10 +278,9 @@ es binario —, nunca un panel vacío.
 
 La imagen se escala a partir del tamaño leído del header —PNG, GIF, JPEG, WebP y el `width`/`height` o
 el `viewBox` del SVG— porque la API de mods no tiene `object_fit` y `image()` estira el rectángulo que
-recibe: medir es lo que evita deformar una foto de 3000×2000. Un tamaño que no se puede leer no se
-dibuja: mejor la frase que lo explica.
+recibe: medir es lo que evita deformar una foto de 3000×2000. Ese ajuste es el modo **Ajustar** de la barra; los pasos de zoom multiplican ese dibujo por una escala, sin pedir otra captura. Un tamaño que no se puede leer no se dibuja: mejor la frase que lo explica.
 
-El HTML tiene además el modo **Página**: un navegador sin cabeza, **en la máquina donde vive el archivo** —ahí están sus assets, nunca en el equipo donde corre la app—, dibuja la página con su CSS y la devuelve como imagen. Por defecto el HTML abre ahí cuando esa máquina tiene navegador, y en **Estructura** cuando no. El dibujo es la primera franja de **2000 px** de la página, a un viewport de 1200×2000; si la página sigue más abajo, se corta ahí y la franja bajo la barra lo dice. Sin servidor de por medio —el render va por `file://`, no levanta uno—, una página que pide datos con `fetch()` en runtime puede quedar vacía: para leerla queda Estructura. `bmp`, `ico`,
+El HTML tiene además el modo **Página**: un navegador sin cabeza, **en la máquina donde vive el archivo** —ahí están sus assets, nunca en el equipo donde corre la app—, dibuja la página con su CSS y la devuelve como imagen. Por defecto el HTML abre ahí cuando esa máquina tiene navegador, y en **Estructura** cuando no. El dibujo es la primera franja de la página, a un viewport elegido —ancho **1200 · 900 · 420**, alto **2000 · 4000**, recordado para la próxima apertura—; si la página sigue más abajo, se corta ahí y la franja bajo la barra lo dice. Mientras la pestaña está abierta, el archivo se sigue solo: un `stat` cada **5 segundos** a su máquina relee **Estructura**/**Fuente** o re-dibuja **Página** en el lugar si cambió, conservando el modo; el botón **Refrescar** fuerza lo mismo, y los chips `siguiendo` y `desactualizado` de la barra dicen si lo que se ve es lo que hay en el archivo. Sin servidor de por medio —el render va por `file://`, no levanta uno—, una página que pide datos con `fetch()` en runtime puede quedar vacía: para leerla queda Estructura. `bmp`, `ico`,
 `tiff` y PDF no entran: quedan en la frase de «no es imagen ni HTML» que manda a Edit. La máquina
 remota necesita `sh`; sin él, el cuerpo lo dice. Como con el editor, acá no hay host de Herdr: la
 conducta descrita la sostienen los tests de node del mod (`node --test mods/preview-green/`) y queda

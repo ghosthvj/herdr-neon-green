@@ -97,7 +97,7 @@ change the drawn size without a new capture.
 | T6 Transport without Node builtins: local shell writes, JS hash and base64 | S1 S7 S8 S9 | inline | |
 | T7 Docs correction for the T6 transport | all | inline | |
 | T8 Docs for the Página mode | S10 | inline | 024b566 |
-| T9 Página usable: refrescar y seguir el archivo, ancho, alto y zoom | S11 S12 | inline | |
+| T9 Página usable: refrescar y seguir el archivo, ancho, alto y zoom | S11 S12 | inline | dd3a980 |
 | T10 Docs for T9 | S11 S12 | inline | |
 
 Slice record, one commit per work unit: T1 5264b6d (961 lines — the mod, its tests and
@@ -105,8 +105,10 @@ this document together, because a mod is not reviewable apart from the tests tha
 T2 90f7ddf (269 — HTML modes and the SVG toggle); T4 dff0fbb (375 — installer group, the
 regenerated bundle and the two Ver patches with their tests); T5 bb77354 (206 — README,
 guide and the task table); T3 24a5244 (872 — the Página render, its tests, this document's
-T3 hash and the regenerated installer bundle). T8 — the Página docs in README, the guide and
-this table — is the current working change; its hash is filled by the parent. Feature total after T6: the transport rewrite (T6) lands as its own commit — it replaces
+T3 hash and the regenerated installer bundle). T8 024b566 — the Página docs in README, the guide and
+this table. T9 dd3a980 — Refrescar plus the 5 s follow, the viewport presets and the zoom ladder,
+with their 67 mod tests. T10 — this same set of documents, updated for T9 — is the current working
+change; its hash is filled by the parent. Feature total after T6: the transport rewrite (T6) lands as its own commit — it replaces
 the Node-only helpers the live app rejected, and T7 corrects the two documents that still
 describe `sha256` and `Buffer`.
 

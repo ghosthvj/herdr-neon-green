@@ -480,7 +480,7 @@ WebP en sus tres codecs (VP8/VP8L/VP8X), y para el SVG su `width`/`height` o su 
 imagen se escala a una caja nominal de 900×640 con **una sola escala para los dos ejes**, sin pasar de
 1:1: eso es lo que evita deformar una foto de 3000×2000. Un tamaño que no se puede leer no se dibuja:
 mejor la frase de `unknown-format` que una imagen estirada. Una página de **Página** se ajusta
-distinto: por ancho, contra su propio alto — el viewport de 1200×2000 entra a **900×1500** — y no
+distinto: por ancho, contra el **alto del viewport elegido** — el de 1200×2000 entra a **900×1500** — y no
 contra la caja de foto de 900×640, que la habría dejado a escala 0,32, ilegible; lo que sobra del
 dibujo se ve scrolleando.
 
@@ -496,8 +496,8 @@ botón **Ver código**.
 
 **El modo Página.** Un HTML puede abrir directo en **Página**: un navegador sin cabeza, **en la
 máquina donde vive el archivo** — nunca en el equipo donde corre la app, que no ve sus assets y no
-debe lanzar navegadores —, dibuja el documento con su CSS, su JS y sus fuentes a un viewport de
-**1200×2000** y deja un PNG que vuelve por el mismo transporte en pedazos que una imagen. El
+debe lanzar navegadores —, dibuja el documento con su CSS, su JS y sus fuentes a un viewport elegido —ancho **1200 · 900 · 420**, alto
+**2000 · 4000**— y deja un PNG que vuelve por el mismo transporte en pedazos que una imagen. El
 navegador se busca **una vez por apertura**, con una llamada de `sh` y esta escalera: `$CHROME_PATH`
 —nombre o ruta completa— primero, y después el primero que `command -v` encuentre de `chromium`,
 `chromium-browser`, `google-chrome`, `google-chrome-stable`, `microsoft-edge` y `brave-browser`; si
@@ -548,13 +548,46 @@ Cada salida tiene su frase en el cuerpo, y la frase ofrece **Estructura** como l
 navegador corrió y no produjo imagen, **72** el render pasó el `timeout` de 60 s, **73** no se pudo
 crear el perfil temporal. Un render fallido no deja PNG atrás.
 
+#### Refrescar, ancho y zoom
+
+**El seguimiento del archivo (S11).** Mientras la pestaña de un HTML está abierta —en cualquiera de
+sus modos—, un temporizador da **un `stat` cada 5 segundos** (`FOLLOW_TICK = 5000`) a la máquina donde
+vive el archivo, por el mismo transporte de shell que la lectura (`sh`, o PowerShell en el propio
+equipo de la app). Si cambió el **tamaño o el `mtime`** desde el último `stat` conocido, la pestaña
+recarga **en el lugar** (`inPlace`): relee el texto en **Estructura**/**Fuente** o vuelve a llamar al
+navegador en **Página**, conservando el modo y dejando en pantalla lo viejo hasta que lo nuevo llega —
+nada se resetea al estado de la apertura. El botón **Refrescar** fuerza esa misma recarga sin esperar
+el tick, y la barra lo dice con sus chips: `siguiendo` mientras la pestaña mira el archivo,
+`desactualizado` cuando lo que se ve es más viejo que el archivo — un `stat` que falla se dice con el
+chip, no con una notificación por tick. Un archivo que ya pasó el tope de texto no entra acá: el
+seguimiento no tiene un último `stat` contra el cual comparar, así que la pantalla queda como está
+hasta que **Refrescar** repite el intento. Cerrar la pestaña para el temporizador, y el tick no corre
+tampoco sobre una lectura en curso.
+
+**El viewport elegido (S12).** El 1200×2000 fijo se volvió una elección: **ancho 1200 · 900 · 420,
+alto 2000 · 4000**. La elección va en los presets (`PAGE_WIDTHS`/`PAGE_HEIGHTS`), pliega en la
+**clave de caché** — dos viewports son dos capturas distintas, así que cambiarla re-dibuja sola — y se
+recuerda en `shared("preview-green.viewport")` para la próxima apertura, leída a la defensiva: un
+host sin `shared()` (o un valor que no pudo venir de acá) vuelve al 1200×2000 por defecto, y un valor
+recordado que ya no calce se ajusta al **preset más cercano** al leerlo. Es lo que evita que un
+artboard de 380 px flote en un viewport de 1200 — con **420**, la captura lo toma entero.
+
+**El zoom (S12).** Toda imagen —Imagen, SVG y también **Página**— tiene **Ajustar** (lo de antes),
+**1:1** y los pasos **− / +** de la escalera **0,5 · 0,75 · 1 · 1,25 · 1,5 · 2** (`ZOOM_STEPS`), con el
+porcentaje en la barra. La regla de dibujo es `drawnSize`: en **Ajustar** la imagen entra entera en su
+dibujo (la caja de foto de 900×640, o para una página el ancho de la caja contra el alto del viewport)
+sin agrandar — nunca pasa de 1:1 —; en un paso de zoom el dibujo es el **tamaño natural × una sola
+escala**, así que nunca se deforma y no hay segunda captura: el zoom re-dibuja el PNG que ya está.
+Un artboard de **420** se ve a 420 en **Ajustar**; para llenar la pestaña hay que subir el zoom — el
+paso **2×** lo deja en **840**.
+
 **Límites y fallos.** 2 MB por pedazo, **50 MB por archivo** de imagen — rechazado antes de bajar un
 byte, con su tamaño nombrado — y **1 MiB de texto** para un HTML (el tope propio de `readTextFile`).
 Cada fallo nombra su causa en el cuerpo, nunca un panel vacío: el archivo no está (exit 44), la
 máquina no pudo correr el script — sin `sh` o inalcanzable —, un pedazo falló, el header no se
 entendió, el archivo pasó el tope, o el texto trae bytes NUL y es binario. Página suma los suyos: la imagen es
-**la primera franja de 2000 px** de la página — una más alta sigue debajo de la imagen, y la franja
-bajo la barra lo dice —, una página que pide datos con `fetch()` en runtime puede dibujarse vacía
+**la primera franja de la página** — del alto elegido, 2000 o 4000 px; una más larga sigue debajo de
+la imagen, y la franja bajo la barra lo dice —, una página que pide datos con `fetch()` en runtime puede dibujarse vacía
 porque no hay servidor, y en una máquina sin `timeout` el render corre sin tope de tiempo.
 
 **Qué no hace.** `bmp`, `ico`, `tiff` y PDF quedan fuera, cubiertos por la frase de «no es imagen ni
