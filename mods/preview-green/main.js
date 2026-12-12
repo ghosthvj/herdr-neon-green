@@ -1,11 +1,26 @@
-// One image file in its own tab, drawn from bytes fetched off the machine the
-// space lives on. Nothing here assumes the file is on the computer the app runs
-// on: local files go through Node fs/promises (stat/readFile, no shell), remote
-// ones through exec("sh", …, { on }) — the machine is chosen by the same ladder
-// editor-green uses (an `on` in props wins, then the space this tab belongs to,
-// then this computer). This is T1: image mode only. HTML structure/source modes
-// are T2, the Ver entry in better-files is T4, and CSS-faithful HTML pages (a
-// headless browser on the remote) are deferred (T3).
+// One file in its own tab — a picture, an HTML document or an SVG — drawn or
+// rendered from bytes fetched off the machine the space lives on. Nothing here
+// assumes the file is on the computer the app runs on: local files go through
+// Node fs/promises (stat/readFile, no shell), remote ones through
+// exec("sh", …, { on }) — the machine is chosen by the same ladder
+// editor-green uses (an `on` in props wins, then the space this tab belongs
+// to, then this computer). This is T2: image mode (T1) plus HTML and SVG text.
+// An .html/.htm/.xhtml file opens as Estructura — Herdr's own TextView.html,
+// the rich-text render (headings, lists, tables, links), with no CSS by
+// design; the body says so in one line, and a CSS-faithful page stays T3, a
+// headless browser on the remote, still pending. Estructura switches to
+// Fuente, the same text with syntax colors, and an .svg — which still opens
+// as a picture — carries a Ver código button to that same source view. Any
+// other file gets one sentence naming what it is and pointing at Edit in the
+// same Files row: this mod is not a generic viewer. The Ver entry in
+// better-files is T4 and is not here yet.
+//
+// Why an Editor for a read-only view: the source mode colors syntax with
+// EditorState's language/syntax options, and no other API in the kit colors
+// code — TextView paints only Markdown ranges by hand. The state is built
+// readonly: true (it rejects edits, selection and copy still work), the bar
+// keeps its read-only chip, and this mod has no save path: nothing typed or
+// selected here can be written back.
 //
 // How a tab is opened (T4's Ver entry and any mod can do the same with run()):
 //
@@ -47,8 +62,8 @@
 // shortcuts from the app's keys.json only. The bar names the machine the read
 // carries (or "this computer") beside Loading… and read-only chips; the footer
 // shows the file's size and the machine.
-import { View, div, image } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { View, div, image, TextView } from "gpui-kit";
+import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
 import { props, appHome, exec, notify, readTextFile, spaces, theme } from "herdr";
 import { stat, readFile, writeFile, mkdir, readdir, unlink, open } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -64,6 +79,11 @@ export const CHUNK = 2_000_000;
 // A file bigger than this is refused before a byte is fetched: a 50 MB
 // picture would take 25 chunk calls and ~67 MB of base64 to move.
 export const FILE_LIMIT = 50 * 1024 * 1024;
+
+// The text read cap, readTextFile's own (herdr.d.ts: "up to 1 MiB"): an html
+// file bigger than this is refused before the read, with its size named, so
+// the body never shows a truncated document.
+export const TEXT_LIMIT = 1024 * 1024;
 
 // The nominal box the picture is scaled into — roughly a tab's body. Fitting
 // happens against this, never against a measured layout, because the mod API
@@ -96,6 +116,62 @@ export function extOf(file) {
   const base = basenameOf(file);
   const dot = base.lastIndexOf(".");
   return dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
+}
+
+// The kinds a file sorts into, by extension alone. `image` is what T1 parses
+// a natural size for; `svg` is its own kind because it is text that also
+// draws; `html` is the two-mode document; everything else gets one sentence.
+export const IMAGE_EXTS = ["png", "jpg", "jpeg", "gif", "webp"];
+export const HTML_EXTS = ["html", "htm", "xhtml"];
+
+export function kindOf(file) {
+  const ext = extOf(file);
+  if (ext === "svg") return "svg";
+  if (HTML_EXTS.includes(ext)) return "html";
+  if (IMAGE_EXTS.includes(ext)) return "image";
+  return "other";
+}
+
+// The modes a kind can be shown as, in order — the first is the one the tab
+// opens in. `other` offers no mode at all: its body is one sentence.
+export function modesFor(kind) {
+  switch (kind) {
+    case "image": return ["picture"];
+    case "svg": return ["picture", "source"];
+    case "html": return ["structure", "source"];
+    default: return [];
+  }
+}
+
+// The bar's words for a mode. For an svg the toggle is a Ver-código button
+// (the way back says what it leads to as well); an html's switch reads
+// Estructura / Fuente, the words S5 names.
+export function modeLabel(id, kind = "html") {
+  switch (id) {
+    case "picture": return kind === "svg" ? "Ver imagen" : "Imagen";
+    case "structure": return "Estructura";
+    case "source": return kind === "svg" ? "Ver código" : "Fuente";
+    default: return id;
+  }
+}
+
+// The one sentence a file this mod does not preview gets: what it is, and
+// where the editor that does handle it lives (Edit in the same Files row).
+export function otherFileNote(file) {
+  const ext = extOf(file);
+  const what = ext ? `a .${ext} file` : "a file without an extension";
+  return `This is ${what} — this preview shows pictures, SVG and HTML only; to change it, use Edit in the same Files row`;
+}
+
+// The editor's token colors out of the theme, so a theme switch follows — the
+// same mapping editor-green uses for its editors, kept local because mods are
+// separate module graphs. The names are the EditorState syntax keys.
+export function sourceColors(t) {
+  return {
+    keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4,
+    type: t.ansi3, number: t.ansi1, constant: t.ansi6, variable: t.foreground,
+    operator: t.accent, punctuation: t.muted, boolean: t.ansi1,
+  };
 }
 
 // The cache key: machine, path, mtime and size, joined with NUL so no field
@@ -148,6 +224,8 @@ export function fetchFailureMessage({ reason, file = "", on = null, detail = nul
   switch (reason) {
     case "missing": return `This file is not there${where}, so there is nothing to preview`;
     case "too-large": return `${file}${where} is ${detail}, past the ${formatBytes(FILE_LIMIT)} a preview fetches, so it is not shown`;
+    case "too-long": return `${file}${where} is ${detail}, past the ${formatBytes(TEXT_LIMIT)} of text one read brings, so it is not shown`;
+    case "binary": return `${file}${where} holds NUL bytes — it is binary, not text, so it is not shown`;
     case "no-sh": return `The machine ${on ?? "the remote"} could not run the read script — it may have no sh or be unreachable, so the preview is not shown`;
     case "unreadable": return `${file}${where} could not be read${detail ? ` (${detail})` : ""}, so it is not shown`;
     case "chunk-failed": return `Reading ${file}${where} failed at chunk ${detail}, so the preview is not shown`;
@@ -340,14 +418,21 @@ export default class PreviewGreen extends View {
     this.reason = null;              // the error sentence shown in the body
     this.rel = null;                 // the cached picture, app-home-relative
     this.dims = null;                // { width, height } from the header
+    this.kind = null;                // image | svg | html | other, by extension
+    this.mode = null;                // the mode id in use, modesFor(kind)[0] by default
+    this.text = null;                // the document text behind source/structure
+    this.editor = null;              // the retained read-only EditorState of Fuente
     this.size = null; this.total = null;
     this.loaded = 0; this.chunkTotal = 0; this.chunkDone = 0;
     this.seq = 0;
     if (file) this.open(file, on ?? this.preferredOn(), cx);
   }
 
-  // Nothing retained to release: the image element is built per render.
-  async close(_cx) {}
+  // The retained editor state goes with the view; the picture element is
+  // built per render and holds nothing.
+  async close(_cx) {
+    this.editor?.release(); this.editor = null;
+  }
 
   // Which machine a path is read on: an `on` from props wins; otherwise the
   // space this tab belongs to (props carry its id), falling back to the active
@@ -369,6 +454,10 @@ export default class PreviewGreen extends View {
   open(file, on, cx) {
     this.file = file; this.target = on ?? null;
     this.state = "loading"; this.reason = null; this.rel = null; this.dims = null;
+    this.editor?.release(); this.editor = null;
+    this.text = null;
+    this.kind = kindOf(file);
+    this.mode = modesFor(this.kind)[0] ?? null;
     this.size = null; this.total = null; this.loaded = 0; this.chunkTotal = 0; this.chunkDone = 0;
     const token = ++this.seq;
     cx.spawn(async cx => {
@@ -422,12 +511,44 @@ export default class PreviewGreen extends View {
       if (token !== this.seq) return;
       size = info.size; mtime = info.mtimeMs;
     }
-    if (size > FILE_LIMIT) { this.fail("too-large", formatBytes(size)); cx.notify(); return; }
+    // The caps, per kind: an html document refuses past readTextFile's own
+    // 1 MiB of text, a picture or svg past the 50 MB fetch cap, and a file
+    // the mod does not preview takes no cap at all — nothing is fetched.
+    if (this.kind === "html") {
+      if (size > TEXT_LIMIT) { this.fail("too-long", formatBytes(size)); cx.notify(); return; }
+    } else if (this.kind !== "other" && size > FILE_LIMIT) {
+      this.fail("too-large", formatBytes(size)); cx.notify(); return;
+    }
     this.total = size; this.size = size;
     cx.notify();
 
+    // Anything this mod does not preview: no fetch, one sentence naming the
+    // file and pointing at the editor in the same Files row.
+    if (this.kind === "other") {
+      this.state = "ready";
+      cx.notify(); return;
+    }
+
+    // An html document is text: read once with the machine carried in — the
+    // same call editor-green's remote path uses. Missing, unreadable and
+    // binary each fail with a sentence of their own.
+    if (this.kind === "html") {
+      let text;
+      try {
+        text = await readTextFile(file, { on: on ?? null });
+      } catch {
+        if (token !== this.seq) return;
+        this.fail("unreadable", "the text read failed"); cx.notify(); return;
+      }
+      if (token !== this.seq) return;
+      if (text === null) { this.fail("missing", null); cx.notify(); return; }
+      if (text.includes("\0")) { this.fail("binary", null); cx.notify(); return; }
+      this.text = text; this.state = "ready";
+      cx.notify(); return;
+    }
+
     // SVG is text: one readTextFile with the machine carried in, cached as-is.
-    if (ext === "svg") {
+    if (this.kind === "svg") {
       let text;
       try {
         text = await readTextFile(file, { on: on ?? null });
@@ -443,11 +564,12 @@ export default class PreviewGreen extends View {
       await this.cacheWrite(`${key}.svg`, Buffer.from(text, "utf8"));
       if (token !== this.seq) return;
       this.rel = `data/preview-green/${key}.svg`;
+      this.text = text;
       this.dims = dims; this.state = "ready";
       cx.notify(); return;
     }
 
-    // Everything else is binary: cache hit draws with no byte fetched, a miss
+    // Everything else the mod draws is binary: cache hit draws with no byte fetched, a miss
     // fetches CHUNK-sized base64 pieces and writes the whole bytes once.
     const key = cacheKey({ on, path: file, mtime, size });
     const rel = `data/preview-green/${key}.${ext || "bin"}`;
@@ -526,12 +648,60 @@ export default class PreviewGreen extends View {
     } catch { /* pruning is best-effort */ }
   }
 
+  // ----- Modes -----
+
+  // A mode switch from the bar. Entering the source view builds the retained
+  // read-only editor state here — a live host call, never in render — and
+  // only once: Fuente and Ver código share the same state.
+  setMode(id, cx) {
+    if (!modesFor(this.kind).includes(id) || id === this.mode) return;
+    this.mode = id;
+    if (id === "source" && !this.editor && this.text !== null) {
+      this.editor = EditorState.new({
+        language: "html",
+        value: this.text,
+        readonly: true,        // rejects edits; selection and copy still work
+        line_numbers: true,
+        syntax: sourceColors(theme()),
+      });
+    }
+    cx.notify();
+  }
+
   // ----- Rendering -----
 
   chip(t, label, color) {
     return h_flex().flex_none().gap(5).items_center()
       .child(div().size(7).rounded(3.5).bg(color))
       .child(div().flex_none().text_size(11).text_color(t.muted).child(label));
+  }
+
+  // One mode button, styled like the bar's chips. `active` is the mode in
+  // use, so an html's switch shows where you are.
+  modeButton(t, label, id, active) {
+    return div().flex_none().h(22).px(9).rounded(6).items_center().justify_center()
+      .cursor_pointer()
+      .bg(active ? t.selection : t.background)
+      .border_1().border_color(active ? t.accent : t.border)
+      .text_size(11).text_color(active ? t.foreground : t.muted)
+      .child(label)
+      .on_click((_event, cx) => this.setMode(id, cx));
+  }
+
+  // The bar's mode control: an html gets the two-button Estructura/Fuente
+  // switch (the active one lit); an svg gets one button labelled with the
+  // mode it leads to — Ver código over the picture, Ver imagen over the
+  // source. Kinds with one or no modes get nothing.
+  modeSwitch(t) {
+    const modes = modesFor(this.kind);
+    if (this.kind === "svg" && modes.length > 1) {
+      const other = modes.find(m => m !== this.mode) ?? modes[0];
+      return h_flex().flex_none().gap(6).items_center()
+        .child(this.modeButton(t, modeLabel(other, this.kind), other, false));
+    }
+    if (!modes.length) return div().flex_none();
+    return h_flex().flex_none().gap(6).items_center()
+      .children(modes.map(id => this.modeButton(t, modeLabel(id, this.kind), id, id === this.mode)));
   }
 
   bar(t) {
@@ -543,7 +713,8 @@ export default class PreviewGreen extends View {
         .when(this.state === "loading", el => el.child(this.chip(t, "Loading…", t.working)))
         .when(this.state === "error", el => el.child(this.chip(t, "not shown", t.muted)))
         .child(this.chip(t, this.target ?? "this computer", this.target ? t.accent : t.muted))
-        .child(this.chip(t, "read-only", t.muted)))
+        .child(this.chip(t, "read-only", t.muted))
+        .when(this.state === "ready" && modesFor(this.kind ?? "").length > 0, el => el.child(this.modeSwitch(t))))
       .when(!this.file, el => el.child(div().flex_1()).child(this.chip(t, "no file", t.muted)));
   }
 
@@ -559,6 +730,27 @@ export default class PreviewGreen extends View {
       return this.note(t, progress);
     }
     if (this.state === "error") return this.note(t, this.reason ?? "This file could not be previewed");
+    // Ready: any file the mod does not preview gets its one sentence — what
+    // it is, and the Edit entry in the same Files row.
+    if (this.kind === "other") return this.note(t, otherFileNote(this.file));
+    // The source view (Fuente for html, Ver código for svg): the retained
+    // read-only editor. It is built on the first switch, so a picture tab
+    // that never asks for source never builds one.
+    if (this.mode === "source" && this.text !== null) {
+      if (!this.editor) return this.note(t, "The source view is still being built…");
+      return Editor.new(this.editor).flex_1().min_h(0);
+    }
+    // An html document in Estructura: Herdr's own rich-text render — headings,
+    // lists, tables, links — inside a scroll region, with the no-CSS line so
+    // nobody wonders why it looks plain.
+    if (this.kind === "html") {
+      return v_flex().id("preview-green-document").flex_1().min_h(0)
+        .child(div().flex_none().px(14).py(6).border_b(1).border_color(t.border)
+          .text_size(11).text_color(t.muted)
+          .child("Structure only — CSS styles are not drawn. A page with its own stylesheet needs a browser, which this preview does not start yet"))
+        .child(v_flex().flex_1().min_h(0).p(14)
+          .child(TextView.html("preview-green-structure", this.text).scrollable(true).selectable(true)));
+    }
     // Ready: the picture at its fitted size, inside a scroll region so a tab
     // smaller than the picture can still see all of it.
     const s = fitScale(this.dims.width, this.dims.height);

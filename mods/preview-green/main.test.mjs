@@ -25,10 +25,82 @@ const { default: makeGreen } = await import(
     ["export default async (fake) => {\n", source,
      "\nreturn { CHUNK, FILE_LIMIT, PRUNE_FILES, PRUNE_BYTES, BOX_W, BOX_H, FETCH_SCRIPT, STAT_SCRIPT,",
      "imageSize, svgSize, fitScale, prunePlan, cacheKey, chunkPlan, fetchFailureMessage, formatBytes,",
-     "editorProps, basenameOf, extOf };\n}"].join(""),
+     "editorProps, basenameOf, extOf, kindOf, modesFor, modeLabel, otherFileNote, TEXT_LIMIT };\n}"].join(""),
   ).toString("base64")}`
 );
 const green = await makeGreen(new Proxy({}, { get: (_t, key) => key === "View" ? class {} : undefined }));
+
+// The mode table: what a file kind can be shown as, in order, default first.
+test("kindOf sorts a file into image, svg, html or other by its extension", () => {
+  for (const ext of ["png", "jpg", "jpeg", "gif", "webp"]) {
+    assert.equal(green.kindOf(`/a/b/foto.${ext}`), "image", ext);
+    assert.equal(green.kindOf(`/a/b/FOTO.${ext.toUpperCase()}`), "image", `${ext} is case-blind`);
+  }
+  assert.equal(green.kindOf("/a/b/icon.svg"), "svg");
+  assert.equal(green.kindOf("/a/b/ICON.SVG"), "svg");
+  for (const ext of ["html", "htm", "xhtml"]) {
+    assert.equal(green.kindOf(`/a/b/page.${ext}`), "html", ext);
+    assert.equal(green.kindOf(`/a/b/PAGE.${ext.toUpperCase()}`), "html", `${ext} is case-blind`);
+  }
+  for (const file of ["/a/b/doc.pdf", "/a/b/readme.txt", "/a/b/archive.tar.gz", "/a/b/noext", "/a/b/.hidden"]) {
+    assert.equal(green.kindOf(file), "other", file);
+  }
+});
+
+// The default mode is the first id: an svg opens as a picture (T1), an html
+// file opens as Estructura, and nothing else offers a switch at all.
+test("modesFor lists the mode ids in order, default first", () => {
+  assert.deepEqual(green.modesFor("image"), ["picture"]);
+  assert.deepEqual(green.modesFor("svg"), ["picture", "source"]);
+  assert.deepEqual(green.modesFor("html"), ["structure", "source"]);
+  assert.deepEqual(green.modesFor("other"), []);
+  assert.deepEqual(green.modesFor("unknown-kind"), []);
+});
+
+test("mode labels are the bar's words, per kind", () => {
+  assert.equal(green.modeLabel("structure", "html"), "Estructura");
+  assert.equal(green.modeLabel("source", "html"), "Fuente");
+  assert.equal(green.modeLabel("picture", "image"), "Imagen");
+  // An svg's source toggle is a Ver-código button, not a Fuente chip; the way
+  // back is labelled with what it leads to as well.
+  assert.equal(green.modeLabel("source", "svg"), "Ver código");
+  assert.equal(green.modeLabel("picture", "svg"), "Ver imagen");
+  assert.equal(green.modeLabel("structure", "svg"), "Estructura");
+  assert.equal(green.modeLabel("mystery", "html"), "mystery");
+});
+
+// A file the mod does not preview gets one sentence naming what it is and
+// pointing at the editor — the mod is not a generic viewer.
+test("a file of another kind is named and sent to the editor", () => {
+  assert.match(green.otherFileNote("/a/b/doc.pdf"), /a \.pdf file/);
+  assert.match(green.otherFileNote("/a/b/readme.txt"), /a \.txt file/);
+  assert.match(green.otherFileNote("/a/b/README"), /without an extension/);
+  assert.match(green.otherFileNote("/a/b/archive.tar.gz"), /a \.gz file/);
+  assert.match(green.otherFileNote("/a/b/doc.pdf"), /Edit/, "the Files row's editor is named");
+  const pdf = green.otherFileNote("/a/b/doc.pdf");
+  const txt = green.otherFileNote("/a/b/readme.txt");
+  assert.notEqual(pdf, txt, "each extension names its own kind");
+});
+
+// The text read limit is readTextFile's own cap (herdr.d.ts: "up to 1 MiB");
+// the mod refuses before a byte is read, so the sentence can name the size.
+test("the text limit is exactly the 1 MiB readTextFile cap", () => {
+  assert.equal(green.TEXT_LIMIT, 1024 * 1024);
+});
+
+test("the text-mode failures name their own causes", () => {
+  const tooLong = green.fetchFailureMessage({ reason: "too-long", file: "/a/page.html", on: "dev", detail: green.formatBytes(2 * 1024 * 1024) });
+  const binary = green.fetchFailureMessage({ reason: "binary", file: "/a/page.html", on: "dev" });
+  // Each gets its own sentence, distinct from every other reason's.
+  const existing = ["missing", "too-large", "no-sh", "unreadable", "chunk-failed", "unknown-format", "failed"]
+    .map(reason => green.fetchFailureMessage({ reason, file: "/a/page.html", on: "dev", detail: "x" }));
+  assert.equal(new Set([...existing, tooLong, binary]).size, existing.length + 2, "two new sentences, all distinct");
+  assert.match(tooLong, /page\.html on dev/);
+  assert.match(tooLong, /2\.0 MB/, "the file's size is named");
+  assert.match(tooLong, new RegExp(`${green.formatBytes(green.TEXT_LIMIT).replace(".", "\\.")}`), "the text cap is named");
+  assert.match(binary, /NUL/, "a NUL byte is the named cause");
+  assert.match(green.fetchFailureMessage({ reason: "binary", file: "/a/x.html" }), /NUL/);
+});
 
 // ----- Synthetic picture bytes: the smallest headers that carry a size.
 
