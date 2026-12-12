@@ -15,11 +15,10 @@ mods y cómo diagnosticar problemas o volver atrás. La paleta está documentada
 | `backgrounds/matrix-rain.png` | Lluvia de katakana que se ve detrás de los terminales gracias a `terminal_opacity` | Sí |
 | `settings.json` | Activa el tema, fija las fuentes y el tamaño | Sí |
 | `mods/*-green/` | Cinco clones de mods de Herdr con el sidebar en `--surface`, la rosa de gentle-shell, el modo de orden `Zones`, el botón de GitHub y la barra de estado con el sondeo de CPU, memoria y disco | Sí |
-| `mods/preview-green/` | Mod propio (no es clon): el visor de imagen y HTML que abre la entrada **Ver** de `better-files`, leído siempre de la máquina del space y con caché en `data/preview-green/` | Sí |
 | `mods/github/` y `mods/git/` | [herdr-github](https://github.com/alarboulletmarin/herdr-github) (MIT): panel de GitHub y diálogo de cambios. **No se incluyen acá**, se bajan de su repo; `refresh-mod-clones.py` le aplica los dos parches a `mods/github/main.js` | Sí, se bajan de su repo |
 | `mods/issues/` | Retirado: el panel de [herdr-issues](https://github.com/jankeesvw/herdr-issues) que usaba este layout ya no se incluye | No |
 | — (no viven acá) | [better-files](https://github.com/munza/herdr-mods/tree/main/better-files) y [better-changes](https://github.com/munza/herdr-mods/tree/main/better-changes) (Apache-2.0): el árbol de archivos y el panel Git que usa el layout | Sí, se bajan de su repo |
-| `refresh-mod-clones.py` | Re-clona y re-parchea los cinco mods desde el Herdr instalado, e instala el layout, los temas, `settings.json` y los mods propios `editor-green` y `preview-green` en una máquina limpia | No (es una herramienta) |
+| `refresh-mod-clones.py` | Re-clona y re-parchea los cinco mods desde el Herdr instalado, e instala el layout, los temas y `settings.json` en una máquina limpia | No (es una herramienta) |
 | `setup-herdr-app.py` | Instalación en un comando: clona los upstreams y copia los cuatro mods de terceros, copia el fondo Matrix, crea o fusiona la sección `mod:editor-green` de `keys.json` (con copia previa en `mod-backups/`) y termina llamando a `refresh-mod-clones.py` | No (es una herramienta) |
 | [`tools/make-matrix-rain.py`](../tools/make-matrix-rain.py) | Genera `backgrounds/matrix-rain.png` desde una semilla | No (es una herramienta) |
 | `design/agents-panel/` | Tres tableros de gentle-design para el panel de agentes: estado al borde, tabla monoespaciada y prioridad por atención | No |
@@ -45,7 +44,6 @@ de configuración.
 | `mods/workspace-status-green/` | Clon del mod `workspace-status`: la barra inferior suma `CPU · Memory · Disk` del equipo del space justo después del nombre de la máquina y cierra el grupo de la izquierda con la carpeta —máquina │ carga │ rama + agentes │ carpeta, con un filete de 1 px entre grupos—, refrescado cada 5 s. Solo el hint de la paleta queda a la derecha | Opcional — requiere el layout |
 | — (no incluidos) | Mods de terceros [better-files](https://github.com/munza/herdr-mods/tree/main/better-files) y [better-changes](https://github.com/munza/herdr-mods/tree/main/better-changes) (Apache-2.0): árbol de archivos y panel Git. No se copian acá, se instalan desde su repo | Opcional — requiere el layout, ver abajo |
 | `mods/tabs-green/` | Clon del mod `tabs`: agrega el botón **GitHub** después de `Changes` y antes de los controles de ventana, reusando el ícono del mod upstream | Opcional — requiere el layout |
-| `mods/preview-green/` | Mod propio: el visor de imagen y HTML que abre la entrada **Ver** de `better-files`; los tres archivos del mod viajan en el grupo `preview` del bundle del instalador | Opcional — ver «El mod preview-green» |
 
 ### Ajustes de la segunda pasada
 
@@ -232,18 +230,16 @@ re-rendered*. Si pasa, se baja ese número en el `mod.json` **instalado** (no en
 **Versión:** probados contra Herdr 0.1.16 en este setup; el repo de munza declara layouts clonados de
 0.1.13, así que conviene revisar `herdr.d.ts` si algo deja de andar tras una actualización.
 
-**Los accesos Edit y Ver (`editor-green` / `preview-green`).** El árbol monta un visor de sólo lectura en el panel central: un
+**El botón Edit (`editor-green`).** El árbol monta un visor de sólo lectura en el panel central: un
 clic en un archivo abre la vista previa, y eso queda **byte a byte como lo trae el upstream**. El
-complemento es que ese visor se pueda editar —eso lo presta el mod del editor— y se pueda ver como
-imagen o HTML —eso lo presta el visor—. Además de los botones en la
-barra, el menú contextual del archivo gana sus propias entradas con las mismas acciones, así que se
-edita y se ve desde cualquiera de los dos lugares: `refresh-mod-clones` —en la corrida normal, o con
-`--only better-files`, que parchea todos los archivos del mod— añade **cuatro accesos**: los botones
-**Edit** y **Ver** a la barra de acciones del visor, dentro de `viewerActions()`, y las entradas
-**Edit** y **Ver** en el menú contextual del archivo (`menuItems(target)`), después de «Open in new
-tab». Los Edit abren el archivo en una pestaña nueva con `tab.new` apuntando a `editor-green`, con
-`on` con la máquina del space (o del visor si no hay), y los Ver abren lo mismo apuntando a
-`preview-green`:
+complemento es que ese visor se pueda editar, y eso lo presta el mod propio. Además del botón en la
+barra, el menú contextual del archivo gana su propia entrada con la misma acción, así que se edita
+desde cualquiera de los dos lugares: `refresh-mod-clones` —en la corrida normal, o con
+`--only better-files`, que parchea todos los archivos del mod— añade **dos accesos**: un botón
+**Edit** a la barra de acciones del visor, dentro de `viewerActions()`, y una entrada **Edit** en el
+menú contextual del archivo (`menuItems(target)`), inmediatamente después de «Open in new tab». Ambos
+abren el archivo en una pestaña nueva con `tab.new` apuntando a `editor-green`, con `on` con la
+máquina del space (o del visor si no hay):
 
 ```js
 run("tab.new", {
@@ -254,7 +250,7 @@ run("tab.new", {
 })
 ```
 
-El parche va sobre dos archivos de `better-files`, con tres reglas cada uno:
+El parche va sobre dos archivos de `better-files`, con dos reglas cada uno:
 
 1. la línea de import de `herdr`, que gana `run` (ambos accesos emiten `run`), en cada archivo (`views/
    viewer.js` y `views/context-menu.js`). Es **independiente de la versión** del mod: no busca una lista
@@ -265,34 +261,27 @@ El parche va sobre dos archivos de `better-files`, con tres reglas cada uno:
    no tiene ninguna línea así —o tiene más de una—, es una forma que no se adivina: se avisa con la
    regla y el archivo queda sin tocar (con la corrida en código 0).
 2. En `views/viewer.js`, la última cadena de la barra de acciones, `      .when(editors.length > 0, (el) =>`,
-   verificada única en el upstream 1.7.0 (y ASCII), que recibe antes de sí misma los **dos `TextButton`**:
-   el de **Edit** (`id: "viewer-edit"`, `label: "Edit"`), con el `run("tab.new")` de arriba, y el de
-   **Ver** (`id: "viewer-preview"`, `label: "Ver"`), el mismo bloque con `mod: "preview-green"`. Los
-   dos comparten esa misma ancla y cada regla lleva su propio reemplazo, Edit primero; la propia
-   cadena va al final de cada reemplazo, así que la estructura del archivo queda como estaba y los
-   botones se meten entre los controles de la vista y la lista de editores externos.
+   verificada única en el upstream 1.7.0 (y ASCII), que recibe antes de sí misma el `TextButton`
+   (`id: "viewer-edit"`, `label: "Edit"`) con el `run("tab.new")` de arriba; la propia cadena va al
+   final del reemplazo, así que la estructura del archivo queda como estaba y el botón se mete entre
+   los controles de la vista y la lista de editores externos.
 3. En `views/context-menu.js`, el menú es una lista de literales en `menuItems(target)`, con el
    archivo en alcance dos líneas arriba
    (`const file = { path: target.path, root: target.root, on: target.on };`). El primero es
    `        { id: "open-tab", label: "Open in new tab", run: (cx) => this.openInNewTab(file, cx) },`,
-   una línea única verificada en upstream 1.7.0 (y ASCII), y después de ella entran las dos
-   entradas nuevas: la de **Edit** (`id: "edit"`, `label: "Edit"`), que emite
-   `tab.new` hacia `editor-green` —el nombre
+   una línea única verificada en upstream 1.7.0 (y ASCII), y después de ella entra la
+   entrada `Edit` (`id: "edit"`, `label: "Edit"`), que también emite
+   `tab.new` hacia `editor-green`: el nombre
    del tab se calcula inline sobre la ruta (`file.path.split("/").pop()` —el menú no trae helper de
-   `baseName`, y la entrada no depende de uno— y `on` lleva la máquina del archivo o null)—, y la de
-   **Ver** (`id: "preview"`, `label: "Ver"`), el mismo bloque apuntando a `preview-green`, que queda
-   entre «Open in new tab» y Edit. Las dos comparten la ancla con la entrada de Edit y la línea ancla
-   va al principio de cada reemplazo, así que la lista queda como la escribió upstream, y los
-   marcadores `id: "edit"` y `id: "preview"` no aparecen en ninguna versión conocida del upstream,
-   así que mirar el marcador primero mantiene en no-op una re-corrida.
+   `baseName`, y la entrada no depende de uno) y `on` lleva la máquina del archivo o null. La línea
+   ancla va al principio del reemplazo, así que la lista queda como la escribió upstream, y el marcador
+   `id: "edit"` no aparece en ninguna versión conocida del upstream, así que mirar el marcador primero
+   mantiene en no-op una re-corrida.
 
 La detección de «ya está» son dos miradas distintas, por archivo: la del import mira si `run` ya está
-en la lista de nombres (re-aplicar no toca el archivo), y las de los inserts miran el marcador
-(`id: "viewer-edit"`, `id: "viewer-preview"`, `id: "edit"`, `id: "preview"`) primero, así que el
-reemplazo —que contiene a su propia ancla— no puede duplicarse. Los accesos **Ver** comparten ancla
-con los de **Edit** y ninguno de sus marcadores existe en el upstream: mirar el marcador primero es
-lo que los hace idempotentes — el ancla sola no alcanzaría, porque los cuatro reemplazos parten de la
-misma línea —; al escribir se guarda la copia previa en `mod-backups/viewer.js.bak-*` y
+en la lista de nombres (re-aplicar no toca el archivo), y las de los dos inserts miran el marcador
+(`id: "viewer-edit"`, `id: "edit"`) primero, así que el reemplazo —que contiene a su propia ancla— no
+puede duplicarse; al escribir se guarda la copia previa en `mod-backups/viewer.js.bak-*` y
 `mod-backups/context-menu.js.bak-*` y se verifica con `node --check`. Cada archivo del mod es una
 pieza independiente: los dos se parchean en cualquier corrida que pida `better-files` —la normal o
 `--only better-files`—, y si uno falta pero el mod está instalado (una versión de `better-files`
@@ -422,152 +411,6 @@ El instalador lo lleva como grupo de assets `editor` (ver abajo): los tres archi
 `main.js`, `mod.json` e `index.js`— se copian tal cual escrito al home en las mismas rutas
 relativas, y `main.test.mjs` **nunca** sale del checkout: es del repo, no de Herdr.
 
-### El mod `preview-green`: la imagen o el HTML de un archivo, en su pestaña
-
-Mod propio (`mods/preview-green/`), hermano del editor: abre **un archivo por pestaña** como imagen o
-como HTML, siempre leído de la máquina del space. No tiene entrada propia en la interfaz: la pestaña
-nace de la entrada **Ver** que el parche de `better-files` añade a la fila y a la barra del visor, o
-de un `tab.new` con `props { file, on }`. La máquina la elige la misma escalera del editor: la `on` de
-los props gana, después la del space de la pestaña, y si no hay, esta computadora — en ese último caso
-la lectura corre con el shell de ese equipo —`sh`, o `powershell.exe` en Windows— porque el runtime
-de mods no tiene `fs`. `mod.json` es
-`{ "place": "none", "title": "Preview" }`: el mod no aparece en ningún panel, sólo en pestañas.
-
-El tipo de archivo lo decide la extensión, y cada uno abre en su modo:
-
-| Archivo | Modos | Qué muestra |
-|---|---|---|
-| `png`, `jpg`, `jpeg`, `gif`, `webp` | Imagen | La imagen a su tamaño natural, escalada a la caja de la pestaña |
-| `svg` | Imagen / Ver código | La imagen, y el botón **Ver código** pasa a su markup con colores de sintaxis |
-| `html`, `htm`, `xhtml` | Estructura / Página / Fuente | **Estructura** dibuja el documento con `TextView.html`; **Página** lo dibuja con el navegador de la máquina del archivo y lo muestra como imagen; **Fuente** muestra el markup con colores |
-| cualquier otra | ninguno | Una frase que nombra el archivo y manda a **Edit** en la misma fila |
-
-**Transporte remoto.** Remoto, los bytes viajan por `exec("sh", …, { on })` y el texto por
-`readTextFile(path, { on })`; nada busca el archivo en el equipo donde corre la app — ahí sólo se
-dibuja. Los pedazos existen porque `hc exec` acota su stdout a 8 MiB y base64 infla 4/3: una foto de
-6 MB no entra en una sola llamada. Cada `exec` lee **2.000.000 de bytes** con este script, que viaja
-como constante dentro del mod:
-
-```sh
-p=$1; start=$2; count=$3
-[ -e "$p" ] || exit 44
-tail -c +$((start+1)) "$p" | head -c "$count" | base64 | tr -d '\n'
-```
-
-Sin `base64 -w0`, que BSD/macOS no tienen: `tr -d '\n'` aplana la salida. Los pedazos se decodifican
-con `atob` —o con el decodificador propio del mod cuando el sandbox no lo trae—, se concatenan y se
-escriben una vez: `writeTextFile` deja el base64 en pedazos de 1.000.000 de caracteres y un solo
-comando del shell los une, decodifica a un `.tmp` y renombra, para que nunca quede medio archivo
-donde va la imagen. El tamaño y el `mtime` se
-consultan en la misma llamada de `sh` — `stat -c "%s %Y"`, con la forma BSD `stat -f "%z %m"` como
-segunda —, porque la clave de caché necesita ambos y el tope necesita el tamaño antes de bajar un
-byte. La salida 44 es la de un archivo que no está, y el cuerpo lo dice. El SVG es texto: va entero por
-`readTextFile`, sin pedazos, y se cachea tal cual.
-
-**La caché.** Vive en `<appHome>/data/preview-green/` y su clave es
-`FNV-1a(máquina, ruta, mtime, tamaño)` y el tamaño en hex, con los campos separados por NUL para que
-ninguno se mezcle con el siguiente; un render de **Página** pliega además el **modo y el viewport**
-en el mismo hash, porque una página no es la imagen del mismo path y dos viewports son dos imágenes
-distintas — así una página no se pisa con la imagen de la misma ruta, y una página cacheada se
-dibuja sin llamar al navegador. El hash es propio y no `sha256` porque el runtime no expone
-`crypto`: para una clave de caché alcanza, y la prueba fija que cada campo la cambie. Un archivo sin cambios se dibuja desde la caché sin bajar un byte;
-un `mtime` nuevo vuelve a bajarlo. Se poda a **200 archivos / 500 MB**, primero los más viejos. Vive
-en `data/` y no en `mods/` a propósito: una escritura bajo `mods/` recarga el mod.
-
-**El tamaño natural.** `image()` estira el rectángulo que recibe y la API de mods no tiene
-`object_fit`, así que el tamaño se lee del header — PNG IHDR, GIF, el primer marcador SOFn del JPEG,
-WebP en sus tres codecs (VP8/VP8L/VP8X), y para el SVG su `width`/`height` o su `viewBox` — y la
-imagen se escala a una caja nominal de 900×640 con **una sola escala para los dos ejes**, sin pasar de
-1:1: eso es lo que evita deformar una foto de 3000×2000. Un tamaño que no se puede leer no se dibuja:
-mejor la frase de `unknown-format` que una imagen estirada. Una página de **Página** se ajusta
-distinto: por ancho, contra su propio alto — el viewport de 1200×2000 entra a **900×1500** — y no
-contra la caja de foto de 900×640, que la habría dejado a escala 0,32, ilegible; lo que sobra del
-dibujo se ve scrolleando.
-
-**Los modos del HTML.** **Estructura** usa el `TextView.html` de Herdr — el render de texto
-enriquecido: títulos, listas, tablas, links — dentro de una zona de scroll, con una línea que avisa
-que el CSS no se dibuja y adónde está la página fiel — un clic a **Página** cuando esa máquina tiene
-navegador, y la razón por la que no se ofrece cuando no; **Fuente** muestra el mismo texto con colores de sintaxis en un `EditorState`
-con `readonly: true` — rechaza ediciones; selección y copia siguen — y sin ningún camino de guardado
-en el mod. El editor read-only es deliberado y es la respuesta a "por qué un editor para ver": es la
-única API del kit que pinta código con los colores del tema — `TextView` pinta a mano sólo rangos de
-Markdown —, y `readonly` es lo que lo vuelve visor. El SVG comparte esa misma vista de código con su
-botón **Ver código**.
-
-**El modo Página.** Un HTML puede abrir directo en **Página**: un navegador sin cabeza, **en la
-máquina donde vive el archivo** — nunca en el equipo donde corre la app, que no ve sus assets y no
-debe lanzar navegadores —, dibuja el documento con su CSS, su JS y sus fuentes a un viewport de
-**1200×2000** y deja un PNG que vuelve por el mismo transporte en pedazos que una imagen. El
-navegador se busca **una vez por apertura**, con una llamada de `sh` y esta escalera: `$CHROME_PATH`
-—nombre o ruta completa— primero, y después el primero que `command -v` encuentre de `chromium`,
-`chromium-browser`, `google-chrome`, `google-chrome-stable`, `microsoft-edge` y `brave-browser`; si
-no hay ninguno, la salida es **45**. Esa respuesta decide el modo por defecto: **Página** cuando la
-máquina tiene navegador, **Estructura** cuando no — y siempre Estructura para un archivo en el
-propio equipo de la app, al que nunca se le pregunta por navegadores.
-
-El render corre en esa misma máquina con este script, que viaja como constante dentro del mod:
-
-```sh
-d=$1; out=$2; page=$3; w=$4; h=$5; url=$6
-[ -e "$page" ] || exit 44
-b=
-for c in "$CHROME_PATH" chromium chromium-browser google-chrome google-chrome-stable microsoft-edge brave-browser; do
-  [ -n "$c" ] || continue
-  b=$(command -v "$c" 2>/dev/null) || continue
-  [ -n "$b" ] && break
-done
-[ -n "$b" ] || exit 45
-prof=$(mktemp -d "$d/pgprof.XXXXXX") || exit 73
-rm -f "$out"
-set -- "$b" --headless=new --disable-gpu --hide-scrollbars --no-first-run \
-  --no-default-browser-check --allow-file-access-from-files \
-  --user-data-dir="$prof" --virtual-time-budget=5000 \
-  --window-size="$w,$h" --screenshot="$out" "$url"
-if command -v timeout >/dev/null 2>&1; then
-  timeout 60 "$@"
-else
-  "$@"
-fi
-status=$?
-rm -rf "$prof"
-[ -s "$out" ] && exit 0
-rm -f "$out"
-[ "$status" = 124 ] && exit 72
-exit 71
-```
-
-La escalera se re-chequea acá en vez de confiar en la respuesta de hace un momento. El perfil es
-fresco — `mktemp -d` bajo `/tmp`, nunca el del usuario — y se borra **en la misma llamada** en todos
-los caminos. La URL `file://` llega ya percent-encodeada desde el mod — `encodeURI` en JS, con `#` y
-`?` escapados a mano —, porque el shell nunca arma la URL: un camino con espacios, acentos, `#` o
-`?` sobrevive. Y `--allow-file-access-from-files` es lo que deja leer los assets locales sin
-servidor ni puerto — no hay ningún `python3 -m http.server` de por medio.
-
-Cada salida tiene su frase en el cuerpo, y la frase ofrece **Estructura** como lectura alternativa:
-**44** archivo ausente, **45** sin navegador — el caso en que Página ni se ofrece —, **71** el
-navegador corrió y no produjo imagen, **72** el render pasó el `timeout` de 60 s, **73** no se pudo
-crear el perfil temporal. Un render fallido no deja PNG atrás.
-
-**Límites y fallos.** 2 MB por pedazo, **50 MB por archivo** de imagen — rechazado antes de bajar un
-byte, con su tamaño nombrado — y **1 MiB de texto** para un HTML (el tope propio de `readTextFile`).
-Cada fallo nombra su causa en el cuerpo, nunca un panel vacío: el archivo no está (exit 44), la
-máquina no pudo correr el script — sin `sh` o inalcanzable —, un pedazo falló, el header no se
-entendió, el archivo pasó el tope, o el texto trae bytes NUL y es binario. Página suma los suyos: la imagen es
-**la primera franja de 2000 px** de la página — una más alta sigue debajo de la imagen, y la franja
-bajo la barra lo dice —, una página que pide datos con `fetch()` en runtime puede dibujarse vacía
-porque no hay servidor, y en una máquina sin `timeout` el render corre sin tope de tiempo.
-
-**Qué no hace.** `bmp`, `ico`, `tiff` y PDF quedan fuera, cubiertos por la frase de «no es imagen ni
-HTML» que manda a Edit. La máquina remota necesita `sh`. Página tampoco levanta servidor: por eso
-una página que pide datos en runtime puede dibujarse vacía — para leerla está Estructura. Como con
-el editor, acá no hay host de Herdr: la conducta la sostienen los tests de node del mod (`node
---test mods/preview-green/`), que incluyen un caso con navegador real, y queda por verificar en la
-máquina del usuario.
-
-**Instalación.** Grupo de assets `preview` del bundle del instalador: los tres archivos del mod —
-`main.js`, `mod.json` e `index.js`— se copian tal cual al home, `--only preview` funciona en un home
-limpio, y el repo conserva `main.test.mjs`, que nunca se instala.
-
 ### Mantenimiento: `refresh-mod-clones.py`
 
 `mods/agents`, `mods/spaces` y `mods/workspace-chrome` son de Herdr y **se reemplazan enteros en cada
@@ -576,8 +419,7 @@ tiene una contrapartida: **tampoco reciben las mejoras de Herdr**. Con el tiempo
 quedar con comportamiento viejo respecto del resto de la interfaz.
 
 Puedes ejecutar `refresh-mod-clones.py` como archivo único, sin clonar el repositorio. El script vuelve a generar cada clon a partir del mod de Herdr instalado. Para Agents y Tabs, usa las referencias versionadas de Herdr App v0.1.16 y las personalizaciones incluidas en el script. Si un bloque no coincide de forma inequívoca en tu instalación, se detiene sin sustituir el clon.
-Si mantienes este repositorio y cambias un mod personalizado —un clon o los propios `editor-green` y
-`preview-green`— o sus referencias, ejecuta `python3 tools/sync-refresh-bundle.py` antes de publicar el script para actualizar los recursos incluidos. Después de tocar cualquiera de los dos mods, el `--check` es obligatorio: `python3 tools/sync-refresh-bundle.py --check` comprueba que el bundle los lleve sincronizados sin escribir.
+Si mantienes este repositorio y cambias un mod personalizado o sus referencias, ejecuta `python3 tools/sync-refresh-bundle.py` antes de publicar el script para actualizar los recursos incluidos. `python3 tools/sync-refresh-bundle.py --check` comprueba que estén sincronizados sin escribir.
 
 ```
 python refresh-mod-clones.py --dry-run      # qué haría, sin escribir
@@ -585,37 +427,33 @@ python refresh-mod-clones.py                # aplicar
 python refresh-mod-clones.py --home C:\Users\tu-usuario\.config\herdr-app
 python refresh-mod-clones.py --only spaces  # un mod solo (repetible)
 python refresh-mod-clones.py --only agents --only tabs --dry-run
-python refresh-mod-clones.py --only layout  # sólo el layout my-green (o themes, settings, editor o preview)
-python refresh-mod-clones.py --only editor  # sólo el mod del editor; funciona en un home limpio
-python refresh-mod-clones.py --only preview # sólo el visor; funciona en un home limpio
+python refresh-mod-clones.py --only layout  # sólo el layout my-green (o themes, settings o editor)
+python refresh-mod-clones.py --only editor # sólo el mod del editor; funciona en un home limpio
 python refresh-mod-clones.py --force        # reemplaza los archivos propios que difieren
 ```
 
 Además de los clones, el script instala los archivos propios incluidos en su bundle:
 `layouts/my-green.json`, los dos temas `themes/verde-neon-*.json`, `settings.json` y —como
-grupos a parte— los tres del mod del editor (`mods/editor-green/main.js`, `mod.json` e
-`index.js`) y los tres del visor (`mods/preview-green/main.js`, `mod.json` e `index.js`; el repo
-conserva el `main.test.mjs` de cada uno; nunca se instala). Los grupos `editor` y `preview` funcionan
-en un home limpio: `--only editor` crea `mods/editor-green/` —y `--only preview`, `mods/preview-green/`— sin que exista un directorio `mods/`. Cuando
+grupo a parte— los tres del mod del editor: `mods/editor-green/main.js`, `mod.json` e
+`index.js` (el repo conserva `main.test.mjs`; nunca se instala). El grupo `editor` funciona
+en un home limpio: `--only editor` crea `mods/editor-green/` sin que exista un directorio `mods/`. Cuando
 el archivo no existe, lo escribe y lo reporta como **creado**; cuando ya
 coincide byte a byte con el que trae el script, no escribe nada (**up to date**); cuando difiere,
 lo reporta y no lo reemplaza: esos son archivos que se editan a mano, y por defecto nunca se
 sobreescriben. `--force` es la única forma de reemplazar un archivo que difiere, y antes
 mueve el anterior a `mod-backups/` (igual que con los clones: la convención de backups y la poda
 de los 3 más recientes por archivo son las mismas). `--dry-run` reporta todas estas decisiones sin
-escribir nada, tampoco los backups. Con `--only layout`, `--only themes`, `--only settings`,
-`--only editor` o `--only preview` se instala sólo el grupo nombrado (un `--only` con nombres de mods
-no instala archivos propios; la corrida normal —como `--only editor` o `--only preview`— sí instala
-los dos mods propios).
+escribir nada, tampoco los backups. Con `--only layout`, `--only themes`, `--only settings` o
+`--only editor` se instala sólo el grupo nombrado (un `--only` con nombres de mods no instala
+archivos propios; la corrida normal —como `--only editor`— sí instala el mod del editor).
 Por fuera de ese bundle, `--only github` —o la corrida normal— re-aplica los dos parches de
 [`alarboulletmarin/herdr-github`](https://github.com/alarboulletmarin/herdr-github) sobre
 `mods/github/main.js` cuando el mod está instalado: cada parche se aplica, se reporta como ya
 presente o —si el upstream cambió la forma del código— queda avisado sin escribir nada. La copia
 previa va a `mod-backups/main.js.bak-*` y el detalle está en la sección de los mods
 github y git de más arriba. Lo mismo, en su propia sección, vale para `--only better-files` y los accesos
-**Edit** y **Ver** que se le añaden al código de archivos (`better-files`, de `munza/herdr-mods`: dos archivos,
-`views/viewer.js` y `views/context-menu.js`, tres reglas cada uno: la del import y las de los dos
-accesos). Los dos son instalaciones de archivo
+**Edit** que se le añaden al código de archivos (`better-files`, de `munza/herdr-mods`: dos archivos,
+`views/viewer.js` y `views/context-menu.js`, dos reglas cada uno). Los dos son instalaciones de archivo
 único como las de los assets, con una diferencia: si algún clon de la corrida rechaza sus
 reglas, los parches externos quedan **deliberadamente sin escribir** — el home no queda a
 medias — y se reportan como `blocked (nothing written; a clone refused, re-run when it
@@ -636,9 +474,9 @@ Con colores cuando la salida es un terminal (y texto plano si se redirige, o con
 Cada mod es un bloque: sus reglas una por línea, los tamaños, el tamaño del parche y el estado.
 
 ```
-herdr mod refresh v1.24
+herdr mod refresh v1.21
   home    /mnt/c/Users/Ghost/.config/herdr-app
-  script  34 rules · 10 bundled assets · agents, spaces, tabs, workspace-chrome, workspace-status
+  script  34 rules · 7 bundled assets · agents, spaces, tabs, workspace-chrome, workspace-status
 
   agents -> agents-green
     rule .bg(t.selected)                    -> .bg(t.raised)              1
@@ -682,9 +520,8 @@ Qué garantiza:
   que escribe la sección `mod:editor-green` de los atajos del editor: crea el archivo si no
   está, o fusiona sólo esa sección en uno que ya exista, con copia previa en
   `mod-backups/keys.json.bak-<stamp>` (a mano, como en la sección `editor-green` de esta
-  guía). El layout, los temas, `settings.json` y los tres archivos de cada mod propio —el
-  editor y el visor— son archivos propios: el script los instala si faltan y los reemplaza sólo con
-  `--force`
+  guía). El layout, los temas, `settings.json` y los tres archivos del mod del editor son
+  archivos propios: el script los instala si faltan y los reemplaza sólo con `--force`
   (guardando el anterior en `mod-backups/`); si difieren, los reporta y no los reemplaza.
   El fondo Matrix y los mods `github`, `git`, `better-files` y `better-changes` tampoco
   entran en el bundle — el instalador no trae red —: los trae `setup-herdr-app.py` (ver

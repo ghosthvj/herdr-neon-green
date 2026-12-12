@@ -504,89 +504,17 @@ class RefreshEditorAsset(unittest.TestCase):
         self.assertIn('already matches', out)
         self.assertEqual(self.snapshot(), before)
 
-    def test_the_only_choices_advertise_the_editor_and_preview_groups(self):
+    def test_the_only_choices_advertise_the_editor_group(self):
         import subprocess
 
         result = subprocess.run([sys.executable, '-B', str(self.root / 'refresh-mod-clones.py'), '--help'],
                                 capture_output=True, text=True)
         self.assertEqual((result.returncode, result.stderr), (0, ''))
         flat = ' '.join(result.stdout.split())
-        self.assertIn('--only {agents,better-files,editor,github,layout,preview,settings,'
-                      'spaces,tabs,themes,workspace-chrome,workspace-status}', flat)
-        self.assertIn('asset group (layout, themes, settings, editor, preview)', flat)
-        self.assertIn('install the bundled layout, themes, settings, editor and preview mod', flat)
-
-
-class RefreshPreviewAsset(unittest.TestCase):
-    """The preview mod is ours like the editor: it ships in the bundle and
-    installs like any other bundled asset, on a home that has no mods/ directory yet.
-
-    `--only preview` creates the three files byte-equal to the embedded copies;
-    main.test.mjs never leaves the checkout. Hand edits are reported and replaced
-    only with --force.
-    """
-
-    root = Path(__file__).resolve().parents[1]
-    preview = ('mods/preview-green/main.js', 'mods/preview-green/mod.json', 'mods/preview-green/index.js')
-
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.home = Path(temp.name)  # no mods/: --only preview must work without it
-        self.rules = {'tabs': [('const old = 1;', 'const updated = 1;', 1)]}
-
-    def put(self, relative, data):
-        file = self.home / relative
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_bytes(data)
-        return file
-
-    def snapshot(self):
-        return {str(p.relative_to(self.home)): p.read_bytes() if p.is_file() else None
-                for p in self.home.rglob('*')}
-
-    def call(self, *args):
-        out, err = io.StringIO(), io.StringIO()
-        with patch.object(refresh, 'RULES', self.rules), patch.object(refresh, 'SIZE_MODS', set()), \
-             patch.object(refresh, 'EXTRA_FILES', {}), patch.object(refresh, 'CANONICAL_MODS', set()), \
-             patch.object(sys, 'argv', ['refresh', '--home', str(self.home), '--no-color', *args]), \
-             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = refresh.main()
-        return code, out.getvalue(), err.getvalue()
-
-    def backup_names(self):
-        return sorted(p.name for p in (self.home / 'mod-backups').iterdir()) if (self.home / 'mod-backups').exists() else []
-
-    def test_only_preview_creates_the_three_files_byte_equal_on_a_home_without_mods(self):
-        before = self.snapshot()
-        self.assertEqual(before, {}, 'the throwaway home starts empty')
-        code, out, err = self.call('--only', 'preview')
-        self.assertEqual((code, err), (0, ''), out)
-        for relative in self.preview:
-            self.assertEqual((self.home / relative).read_bytes(), refresh.embedded_resource(relative), relative)
-            self.assertIn(relative, out)
-        self.assertIn('created', out)
-
-    def test_main_test_mjs_is_never_installed(self):
-        code, out, err = self.call('--only', 'preview')
-        self.assertEqual((code, err), (0, ''), out)
-        self.assertFalse((self.home / 'mods/preview-green/main.test.mjs').exists())
-        # One already in the home is the person's: untouched by the installer.
-        test = self.put('mods/preview-green/main.test.mjs', b'// hand kept\n')
-        before = self.snapshot()
-        code, out, err = self.call('--only', 'preview')
-        self.assertEqual((code, err), (0, ''), out)
-        self.assertEqual(test.read_bytes(), b'// hand kept\n')
-        self.assertEqual(self.snapshot(), before)
-
-    def test_a_second_run_reports_up_to_date_and_writes_nothing(self):
-        self.assertEqual(self.call('--only', 'preview')[0], 0)
-        before = self.snapshot()
-        code, out, err = self.call('--only', 'preview')
-        self.assertEqual((code, err), (0, ''), out)
-        self.assertIn('already matches', out)
-        self.assertEqual(self.snapshot(), before)
-        self.assertEqual(self.backup_names(), [])
+        self.assertIn('--only {agents,better-files,editor,github,layout,settings,spaces,'
+                      'tabs,themes,workspace-chrome,workspace-status}', flat)
+        self.assertIn('asset group (layout, themes, settings, editor)', flat)
+        self.assertIn('install the bundled layout, themes, settings and editor mod', flat)
 
 
 class RefreshGithubPatches(unittest.TestCase):
@@ -758,7 +686,7 @@ class RefreshGithubPatches(unittest.TestCase):
 
 
 class RefreshBetterFilesPatches(unittest.TestCase):
-    """The downloaded better-files tree gets its Edit and Ver entries in place, idempotently.
+    """The downloaded better-files tree gets its Edit button in place, idempotently.
 
     The fixtures are excerpts of upstream (munza/herdr-mods, Apache-2.0):
     only the anchor regions refresh-mod-clones.py touches, nothing vendored.
@@ -1051,70 +979,10 @@ class RefreshBetterFilesPatches(unittest.TestCase):
         code, out, err = self.call('--only', 'better-files')
         self.assertEqual((code, err), (0, ''), out)
         self.assertEqual(out.count('up to date (nothing written)'), 2)
-        # Three patches per file now (import, Edit, Ver): all six already there.
-        self.assertEqual(out.count('already there'), 6)
+        self.assertEqual(out.count('already there'), 4)
         self.assertNotIn('patched\n', out)
         self.assertEqual({path: (path.stat().st_ino, path.read_bytes()) for path in (viewer, menu)}, before)
         self.assertEqual(len(self.backup_names()), backups)
-
-    # --- the Ver entries (preview-green) -------------------------------------
-
-    def test_the_viewer_gains_a_ver_button_beside_the_edit_button(self):
-        # The same shape as the Edit button, one anchor later: the replace carries
-        # the editors `.when` last, so the Ver button lands between the Edit
-        # button and the editors list, with the same name and props fields.
-        viewer = self.put('mods/better-files/views/viewer.js', self.upstream)
-        code, out, err = self.call('--only', 'better-files')
-        self.assertEqual((code, err), (0, ''), out)
-        text = viewer.read_bytes().decode('utf-8')
-        self.assertEqual(text.count('id: "viewer-preview",'), 1)
-        self.assertIn('label: "Ver",', text)
-        self.assertIn('mod: "preview-green",', text)
-        self.assertIn('name: baseName(file.path),', text)
-        self.assertIn('props: { file: file.path, on: file.on ?? null },', text)
-        self.assertIn('run("tab.new", {', text)
-        # Edit first, then Ver, both before the preview bar's editors list.
-        self.assertLess(text.index('id: "viewer-edit",'), text.index('id: "viewer-preview",'))
-        self.assertLess(text.index('id: "viewer-preview",'), text.rindex(self.anchor))
-        self.assertIn('Ver button', out)
-
-    def test_the_menu_gains_a_ver_entry_beside_the_edit_entry(self):
-        # The same shape as the Edit menu entry: the search is the open-tab line,
-        # the replace carries it first, so the Ver entry lands right after it and
-        # the menu keeps upstream's structure. The name is the inline split,
-        # exactly like the Edit entry: this file has no baseName helper.
-        menu = self.put('mods/better-files/views/context-menu.js', self.menu_upstream)
-        code, out, err = self.call('--only', 'better-files')
-        self.assertEqual((code, err), (0, ''), out)
-        text = menu.read_bytes().decode('utf-8')
-        self.assertEqual(text.count('id: "preview",'), 1)
-        self.assertIn('label: "Ver",', text)
-        self.assertIn('mod: "preview-green",', text)
-        self.assertIn('name: file.path.split("/").pop(),', text)
-        self.assertIn('props: { file: file.path, on: file.on ?? null },', text)
-        self.assertIn('run("tab.new", {', text)
-        # Ver sits between the open-tab entry it extends and the Edit entry.
-        self.assertLess(text.index(self.open_tab), text.index('id: "preview",'))
-        self.assertLess(text.index('id: "preview",'), text.index('id: "edit",'))
-        self.assertIn('Ver menu entry', out)
-
-    def test_a_second_run_reports_the_ver_entries_already_there_and_writes_nothing(self):
-        # Idempotence: the markers (`id: "viewer-preview",` / `id: "preview",`)
-        # are checked first, so a re-run reports both Ver patches and writes
-        # nothing, byte for byte.
-        viewer = self.put('mods/better-files/views/viewer.js', self.upstream)
-        menu = self.put('mods/better-files/views/context-menu.js', self.menu_upstream)
-        self.assertEqual(self.call('--only', 'better-files')[0], 0)
-        patched = viewer.read_bytes(), menu.read_bytes()
-        before = self.snapshot()
-        code, out, err = self.call('--only', 'better-files')
-        self.assertEqual((code, err), (0, ''), out)
-        self.assertIn('Ver button', out)
-        self.assertIn('Ver menu entry', out)
-        self.assertEqual(out.count('already there'), 6)
-        self.assertNotIn('patched\n', out)
-        self.assertEqual((viewer.read_bytes(), menu.read_bytes()), patched)
-        self.assertEqual(self.snapshot(), before)
 
     def test_a_context_menu_whose_herdr_import_has_other_names_patches_too(self):
         # A 1.5.1-shaped context-menu.js: its herdr import lists a different set
