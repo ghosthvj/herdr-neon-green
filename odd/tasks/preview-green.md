@@ -59,12 +59,13 @@ chunk each show their own sentence.
 | T2 HTML Estructura + Fuente, SVG source toggle | S4 S5 | inline | 90f7ddf |
 | T4 `better-files` **Ver** entry (row menu + viewer bar) | S2 | inline | dff0fbb |
 | T3 HTML Página (headless browser on the remote) — deferred by L4 | S1 S5 | inline | |
-| T5 Docs (README, guía técnica) and verification | all | inline | |
+| T5 Docs (README, guía técnica) and verification | all | inline | bb77354 |
 
-Slice record: T1 landed as 961 authored lines (main.js 599, tests 265, mod.json 1,
-index.js 9, this document 87) in commit 5264b6d — a whole mod plus its own tests, which
-the work-unit rule keeps together rather than splitting a mod from the tests that pin it.
-T2, T4 and T5 each stay under the ~400-line slice.
+Slice record, one commit per work unit: T1 5264b6d (961 lines — the mod, its tests and
+this document together, because a mod is not reviewable apart from the tests that pin it);
+T2 90f7ddf (269 — HTML modes and the SVG toggle); T4 dff0fbb (375 — installer group, the
+regenerated bundle and the two Ver patches with their tests); T5 bb77354 (206 — README,
+guide and the task table). Feature total: 10 files, 1804 insertions, 84 deletions.
 
 T4 record: shipped from the installer — asset group `preview` (the mod's three files in
 the embedded bundle, `--only preview`), the better-files **Ver** entries (patch ids
