@@ -100,8 +100,8 @@
 // shortcuts from the app's keys.json only. The bar names the machine the read
 // carries (or "this computer") beside Loading… and read-only chips; the footer
 // shows the file's size and the machine.
-import { View, div, image, TextView } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
+import { View, div, image } from "gpui-kit";
+import { v_flex, h_flex, Editor, EditorState, TextView } from "gpui-base";
 import { props, appHome, exec, notify, readTextFile, writeTextFile, spaces, theme, window } from "herdr";
 
 // ----- Shared constants and pure helpers; the node tests beside this file

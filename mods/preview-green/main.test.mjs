@@ -663,3 +663,30 @@ async function withTempDir(fn) {
   }
 }
 
+
+// The live app refused two module mistakes before this landed: `node:*` does
+// not resolve in Herdr's sandbox, and `TextView` is exported by `gpui-base` on
+// the shipped build, not by `gpui-kit` (the typings move it in a later
+// version). Both are one line away from a mod that does not load at all, so
+// they are pinned here against the source text.
+const namesIn = (module) => {
+  const found = new RegExp(`^import \\{([^}]+)\\} from "${module}";$`, "m").exec(source);
+  assert.ok(found, `main.js imports from ${module}`);
+  return found[1].split(",").map((name) => name.trim()).filter(Boolean);
+};
+
+test("the kit imports live in the modules the host exports them from", () => {
+  assert.deepEqual(namesIn("gpui-kit"), ["View", "div", "image"]);
+  const base = namesIn("gpui-base");
+  for (const name of ["v_flex", "h_flex", "Editor", "EditorState", "TextView"]) {
+    assert.ok(base.includes(name), `${name} comes from gpui-base`);
+  }
+  assert.ok(!namesIn("gpui-kit").includes("TextView"), "gpui-kit does not export TextView");
+});
+
+test("the shipped mod imports no Node module and names no byte wrapper", () => {
+  assert.ok(!/from "node:/.test(source), "no node: specifier");
+  assert.ok(!/\bBuffer\b/.test(source), "no Buffer");
+  assert.ok(!/\brequire\(/.test(source), "no require()");
+  assert.ok(/from "herdr";/.test(source), "the herdr API is the one it talks to");
+});
