@@ -70,6 +70,21 @@ browser the document still opens in Estructura. Observable: an `.html` file on a
 `chromium` opens as a picture with its CSS applied, and on a machine without one it opens in
 Estructura saying why Página is not offered.
 
+S11 — "Se ve como una captura fija" is the complaint, and a live page inside the tab is not
+available: *"creo que hay que darle una vuelta al tema de como mostramos los HTML, se ve como
+una captura fija"*. Rule: the picture must not be a dead frame — a **Refrescar** button plus a
+follow of the file's mtime re-renders it without reopening the tab, and the bar says when what
+is on screen is older than the file. Observable: touching the HTML on its machine changes the
+picture within a few seconds, and Refrescar re-renders on demand.
+
+S12 — The render is sized for the document, not for one fixed guess: *"creo que hay que darle
+una vuelta"*. Rule: the page viewport is chosen from presets (1200 / 900 / 420 wide, 2000 or
+4000 tall), the choice is remembered for the next open, and every picture can be zoomed
+(ajustar / 1:1 / steps) instead of being shrunk to the tab's box forever — a 1200-wide capture
+was being drawn at 900 wide, and a 380-wide artboard floated in a 1200 viewport. Observable: an
+artboard drawn at 420 fills the tab, a wide page keeps readable text at 1:1, and the zoom buttons
+change the drawn size without a new capture.
+
 ## Tasks
 
 | ID | Specs | Route | Commit |
@@ -82,6 +97,8 @@ Estructura saying why Página is not offered.
 | T6 Transport without Node builtins: local shell writes, JS hash and base64 | S1 S7 S8 S9 | inline | |
 | T7 Docs correction for the T6 transport | all | inline | |
 | T8 Docs for the Página mode | S10 | inline | 024b566 |
+| T9 Página usable: refrescar y seguir el archivo, ancho, alto y zoom | S11 S12 | inline | |
+| T10 Docs for T9 | S11 S12 | inline | |
 
 Slice record, one commit per work unit: T1 5264b6d (961 lines — the mod, its tests and
 this document together, because a mod is not reviewable apart from the tests that pin it);
@@ -160,4 +177,17 @@ Opening — Published as PR #1 (https://github.com/ghosthvj/herdr-neon-green/pul
 branch `feat/preview-green`, single PR by the user's choice (A) with all twelve commits kept as the
 review slices. The repository has no `.github/` (no PR template, no CI workflows), so nothing but
 the suites above gates it.
+
+L8 — "no vale la pena este navegador en la terminal"
+
+Experiment (no commit): carbonyl 0.0.3 (Chromium from 2023, linux-amd64) installed on
+`dev_machine` and run inside a Herdr app pane. The panes DO draw it with graphics — the CNC page
+came up with real fonts, colours and layout, not block art, so Herdr answers the graphics probe —
+but the interaction was judged not worth it: a browser chrome row inside the pane, its own
+scrolling and focus model, and no way to make it part of the viewer. Deleted from `/tmp` after the
+verdict. What this settles: a live page inside Herdr is not reachable through a terminal browser
+either, so the viewer improves the capture instead (T9). Evidence for the "no webview" claim:
+`api/gpui-kit.d.ts` (22,388 lines) has no webview/webkit/cef/wry and `api/herdr.d.ts` has only
+`open_url`; issue #1082 is open, and its last comment prototypes an overlay of an external window
+over a placeholder block.
 

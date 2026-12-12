@@ -62,6 +62,20 @@
 // mod is not a generic viewer. The Ver entry in better-files ships with the
 // installer and opens this tab (T4).
 //
+// This is T9: the picture stops feeling like a dead capture. An html tab
+// follows its file — one cheap stat every FOLLOW_TICK through the same shell
+// transport, and a change re-reads (Estructura, Fuente) or re-renders (Página)
+// in place, keeping the current mode; a Refrescar button forces the same
+// reload on demand. The bar says siguiendo while the tab watches and
+// desactualizado when the screen is older than the file — a failed stat flags
+// its chip once and never spams a notification per tick. The page viewport is
+// chosen from presets (1200 · 900 · 420 wide, 2000 · 4000 tall), remembered in
+// shared("preview-green.viewport") for the next open, and folded into the page
+// cache key as before. And every picture — image, svg, page — can be zoomed:
+// Ajustar keeps the fitted draw (never an upscale), 1:1 is the natural size,
+// and −/+ walk the 0.5…2 ladder; the drawn size is the natural size times one
+// scale, so nothing is ever stretched.
+//
 // Why an Editor for a read-only view: the source mode colors syntax with
 // EditorState's language/syntax options, and no other API in the kit colors
 // code — TextView paints only Markdown ranges by hand. The state is built
@@ -116,7 +130,7 @@
 // shows the file's size and the machine.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView } from "gpui-base";
-import { props, appHome, exec, notify, readTextFile, writeTextFile, spaces, theme, window } from "herdr";
+import { props, appHome, exec, notify, readTextFile, writeTextFile, spaces, theme, window, shared, setShared } from "herdr";
 
 // ----- Shared constants and pure helpers; the node tests beside this file
 // ----- call them without a running Herdr.
@@ -217,11 +231,139 @@ exit $bad`;
 // the script itself takes it when the render failed.
 export const PAGE_TMP_DIR = "/tmp";
 
-// The viewport a page is drawn at: wide enough to read, tall enough that a
-// normal document fits. A taller page is cut at this height, and the strip
-// says so — the picture is the first PAGE_H px, not the whole page.
+// The viewport a page is drawn at, as the tab's default: wide enough to read,
+// tall enough that a normal document fits. A taller page is cut at this
+// height, and the strip says so — the picture is the first PAGE_H px, not the
+// whole page.
 export const PAGE_W = 1200;
 export const PAGE_H = 2000;
+
+// ----- The page viewport (T9, S12): the tab chooses, the choice is kept -----
+
+// The preset tables a page's viewport is chosen from: an artboard wants 420
+// wide, a wide page 1200, a tall document 4000. Nothing else is ever drawn
+// at — an off-table value clamps to the nearest preset.
+export const PAGE_WIDTHS = [1200, 900, 420];
+export const PAGE_HEIGHTS = [2000, 4000];
+export const DEFAULT_VIEWPORT = { width: PAGE_W, height: PAGE_H };
+
+// The shared key the choice is remembered under; the next open reads it back.
+export const VIEWPORT_KEY = "preview-green.viewport";
+
+// "1200x2000" — the shape the shared value and the page cache key carry.
+export function parseViewport(text) {
+  const match = /^(\d+)x(\d+)$/.exec(String(text ?? "").trim());
+  return match ? { width: Number(match[1]), height: Number(match[2]) } : null;
+}
+
+// The nearest preset on one axis; a tie takes the smaller, and a value that
+// is not a number takes the fallback.
+function nearestPreset(presets, value, fallback) {
+  if (!Number.isFinite(value)) return fallback;
+  let best = presets[0];
+  for (const preset of presets) {
+    const gap = Math.abs(preset - value), bestGap = Math.abs(best - value);
+    if (gap < bestGap || (gap === bestGap && preset < best)) best = preset;
+  }
+  return best;
+}
+
+// A choice snapped onto the preset tables, each axis alone: any value a host
+// could not have written falls back to the default viewport.
+export function clampViewport(width, height) {
+  return {
+    width: nearestPreset(PAGE_WIDTHS, width, DEFAULT_VIEWPORT.width),
+    height: nearestPreset(PAGE_HEIGHTS, height, DEFAULT_VIEWPORT.height),
+  };
+}
+
+// The viewport out of whatever the shared key holds: the stored string, an
+// object a caller may hand over, or nothing at all.
+export function viewportFrom(value) {
+  const parsed = typeof value === "string"
+    ? parseViewport(value)
+    : value && typeof value === "object" ? { width: value.width, height: value.height } : null;
+  return parsed ? clampViewport(parsed.width, parsed.height) : { ...DEFAULT_VIEWPORT };
+}
+
+// Two viewports are the same choice when both axes agree.
+export function viewportEquals(a, b) {
+  return Boolean(a) && Boolean(b) && a.width === b.width && a.height === b.height;
+}
+
+// ----- The follow (T9, S11): one cheap stat per tick, a reload in place -----
+
+// How often the file is re-stated while an HTML is on screen: fast enough
+// that touching the file lands within seconds, slow enough to be one call.
+export const FOLLOW_TICK = 5000;
+
+// The bar's word for the Refrescar button.
+export const REFRESH_LABEL = "Refrescar";
+
+// The decision one stat brings: equal size and mtime keep the screen, a
+// change on either axis reloads it, and a stat that failed says stale without
+// reloading anything. `last` is the stat the screen was built from; a null or
+// half `next` is the failed stat, and a null `last` (nothing to compare yet)
+// keeps the screen.
+export function refreshDecision(last, next) {
+  if (!next || !Number.isFinite(next.mtime) || !Number.isFinite(next.size)) return "stale";
+  if (!last || !Number.isFinite(last.mtime) || !Number.isFinite(last.size)) return "same";
+  return next.mtime !== last.mtime || next.size !== last.size ? "changed" : "same";
+}
+
+// What a tick does with one decision, as data: whether to reload, what stale
+// flag to hold, and whether the bar may be told. A failed stat flags its chip
+// once — the first failing tick redraws, the ones after say nothing.
+export function followPlan({ stale = false, decision = "same" } = {}) {
+  switch (decision) {
+    case "changed": return { reload: true, stale: true, notify: true };
+    case "stale": return { reload: false, stale: true, notify: !stale };
+    default: return { reload: false, stale: false, notify: stale };
+  }
+}
+
+// The bar's follow words, in the order they are read: the screen is older
+// than the file, and the tab is watching it. Pure, so the chips are pinned
+// without a running app.
+export function followChips({ stale = false, following = false } = {}) {
+  const chips = [];
+  if (stale) chips.push("desactualizado");
+  if (following) chips.push("siguiendo");
+  return chips;
+}
+
+// ----- Zoom (T9, S12): draw bigger or smaller, never a new capture -----
+
+// The steps the −/+ buttons walk, in order; "fit" is the fitted draw.
+export const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+export const ZOOM_FIT = "fit";
+
+// The step a button press lands on: from "fit" both directions anchor on
+// 1:1 — the natural size is the ladder's middle — from a step the neighbour
+// wins, and past an end the step stays.
+export function zoomStep(zoom, direction) {
+  if (zoom === ZOOM_FIT || typeof zoom !== "number" || !Number.isFinite(zoom)) return 1;
+  const at = ZOOM_STEPS.indexOf(zoom);
+  if (at === -1) return 1;
+  return ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, at + (direction < 0 ? -1 : 1)))];
+}
+
+// The bar's word for a zoom: the fitted draw says Ajustar, a step its percent.
+export function zoomLabel(zoom) {
+  return zoom === ZOOM_FIT ? "Ajustar" : `${Math.round(zoom * 100)}%`;
+}
+
+// An out-of-ladder zoom lands on the nearest step; a tie takes the smaller
+// and a non-number takes the smallest — drawnSize guards its callers with it.
+export function zoomScale(zoom) {
+  if (typeof zoom !== "number" || !Number.isFinite(zoom) || zoom <= 0) return ZOOM_STEPS[0];
+  let best = ZOOM_STEPS[0];
+  for (const step of ZOOM_STEPS) {
+    const gap = Math.abs(step - zoom), bestGap = Math.abs(best - zoom);
+    if (gap < bestGap || (gap === bestGap && step < best)) best = step;
+  }
+  return best;
+}
 
 // The browser ladder, machine side: $CHROME_PATH — a name or a full path — is
 // honoured first, then the first name command -v finds is printed. Exit 45
@@ -836,6 +978,25 @@ export function fitScale(width, height, boxW = BOX_W, boxH = BOX_H) {
   return Math.min(boxW / width, boxH / height, 1);
 }
 
+// The drawn size of a ready picture at a zoom. "fit" is the fitted draw —
+// fittedSize keeps that maths, and a page's fit takes the viewport's own
+// height as its box so the capture's width stays the binding axis. A zoom
+// step multiplies the natural size by ONE scale — never distorted, both axes
+// take the same scale, never smaller than 1×1 — and an upscale is allowed:
+// filling the tab is what the steps are for.
+export function drawnSize(mode, dims, zoom = ZOOM_FIT, viewport = null) {
+  if (zoom === ZOOM_FIT) {
+    return fittedSize(mode, dims, BOX_W, BOX_H, viewport?.height ?? PAGE_H);
+  }
+  const scale = zoomScale(zoom);
+  const width = dims && Number.isFinite(dims.width) ? dims.width : 0;
+  const height = dims && Number.isFinite(dims.height) ? dims.height : 0;
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
 // The cache prune: oldest first, until the file count and the total bytes
 // both fit the limits. Returns the names to delete, in drop order. The
 // listing arrives as data from the local shell.
@@ -942,12 +1103,31 @@ export default class PreviewGreen extends View {
     this.size = null; this.total = null;
     this.loaded = 0; this.chunkTotal = 0; this.chunkDone = 0;
     this.seq = 0;
+    // T9 state: the zoom starts at Ajustar, the viewport comes out of the
+    // shared key (remembered across opens), and the follow flags start clean.
+    this.zoom = ZOOM_FIT;             // the drawn zoom, until the bar says otherwise
+    this.viewport = viewportFrom(this.sharedViewport());   // the page viewport, remembered
+    this.stale = false;               // the screen is older than the file
+    this.reloading = false;           // a follow reload or a refresh is in flight
+    this.closed = false;              // close() stops the follow for good
     if (file) this.open(file, on ?? this.preferredOn(), cx);
+    // The follow timer runs for the life of the tab; the tick does nothing
+    // unless an HTML is on screen, a load is already running, or the tab is
+    // closing — the guards live in followTick, not here.
+    cx.timer.every(FOLLOW_TICK, cx => this.followTick(cx));
+  }
+
+  // The remembered viewport, read defensively: a host without shared() (or a
+  // value it could not have written) falls back to the default.
+  sharedViewport() {
+    try { return shared(VIEWPORT_KEY); } catch { return null; }
   }
 
   // The retained editor state goes with the view; the picture element is
-  // built per render and holds nothing.
+  // built per render and holds nothing. Closing also stops the follow: the
+  // timer's cx dies with the tab, but the flag makes that certain.
   async close(_cx) {
+    this.closed = true;
     this.editor?.release(); this.editor = null;
   }
 
@@ -976,6 +1156,10 @@ export default class PreviewGreen extends View {
     this.browser = null; this.canPage = false;
     this.pageRel = null; this.pageDims = null;
     this.mtime = null; this.loadNote = null;
+    // A fresh open draws at Ajustar again and forgets the stale flag; the
+    // viewport choice is NOT reset — it is remembered on purpose.
+    this.zoom = ZOOM_FIT;
+    this.stale = false; this.reloading = false;
     this.kind = kindOf(file);
     this.mode = modesFor(this.kind)[0] ?? null;
     this.defaultMode = this.mode;
@@ -996,6 +1180,129 @@ export default class PreviewGreen extends View {
     this.state = "error";
     this.reason = fetchFailureMessage({ reason, file: this.file ?? "", on: this.target, detail });
     notify({ title: "Preview", body: this.reason, level: "error" });
+  }
+
+  // ----- The follow and the Refrescar button (T9, S11) -----
+
+  // One follow tick: one cheap stat through the same shell transport, nothing
+  // else. A change reloads in place, a failed stat flags its chip once and
+  // tries again next tick, and any load already running makes the tick skip.
+  followTick(cx) {
+    if (this.closed || this.reloading || this.state === "loading") return;
+    if (this.kind !== "html" || !this.file) return;
+    this.reloading = true;
+    const token = ++this.seq;
+    cx.spawn(async child => {
+      try {
+        await this.follow(token, child);
+      } catch { /* the next tick retries; the chip already says the screen may be old */ }
+      finally {
+        this.reloading = false;
+      }
+    });
+  }
+
+  // The follow body: one stat, one decision, at most one reload. The last
+  // known stat is this.size/this.mtime — what the screen was built from.
+  async follow(token, cx) {
+    const file = this.file, on = this.target;
+    let info = null;
+    try {
+      info = await this.statPath(file, on, currentPlatform());
+    } catch { info = null; }        // a failed stat is the stale decision, not a crash
+    if (token !== this.seq) return;
+    const plan = followPlan({
+      stale: this.stale,
+      decision: refreshDecision({ size: this.size, mtime: this.mtime }, info),
+    });
+    if (plan.reload) {
+      await this.reload(token, cx);   // reload clears the stale flag itself
+      return;
+    }
+    this.stale = plan.stale;
+    if (plan.notify) cx.notify();
+  }
+
+  // Re-stat, then re-read (Estructura, Fuente) or re-render (Página) in place,
+  // keeping the current mode — the follow's change path and the Refrescar
+  // button both land here. Nothing is reset to the tab's opening state: the
+  // screen keeps whatever it was drawing until the new content lands, and the
+  // desactualizado chip says it is being replaced.
+  async reload(token, cx) {
+    const file = this.file, on = this.target;
+    let info;
+    try {
+      info = await this.statPath(file, on, currentPlatform());
+    } catch {
+      if (token !== this.seq) return;
+      this.stale = true;              // the stat failed: the chip says so, no toast
+      cx.notify();
+      return;
+    }
+    if (token !== this.seq) return;
+    this.size = info.size; this.mtime = info.mtime;
+    if (info.size > TEXT_LIMIT) {
+      this.stale = true;
+      this.fail("too-long", formatBytes(info.size)); cx.notify();
+      return;
+    }
+
+    if (this.mode === "page") {
+      await this.renderPage(token, cx, { inPlace: true });
+      return;
+    }
+
+    // Estructura or Fuente: the document text, re-read with the machine
+    // carried in — the same call the first read used.
+    let text;
+    try {
+      text = await readTextFile(file, { on: on ?? null });
+    } catch {
+      if (token !== this.seq) return;
+      this.stale = true;              // the old text stays on screen, no toast
+      cx.notify();
+      return;
+    }
+    if (token !== this.seq) return;
+    if (text === null) { this.stale = true; cx.notify(); return; }
+    if (text.includes("\0")) {
+      this.stale = true;
+      this.fail("binary", null); cx.notify();
+      return;
+    }
+    this.text = text;
+    if (this.mode === "source") {
+      this.editor?.release(); this.editor = null;
+      this.editor = EditorState.new({
+        language: "html",
+        value: text,
+        readonly: true,
+        line_numbers: true,
+        syntax: sourceColors(theme()),
+      });
+    }
+    // The re-read landed: the screen is current again, and an earlier error
+    // state recovers here too.
+    this.state = "ready"; this.reason = null; this.stale = false;
+    cx.notify();
+  }
+
+  // The Refrescar button: re-stat and reload whatever the stat says — the
+  // user asked for it, so no comparison against the last known stat.
+  refresh(cx) {
+    if (this.kind !== "html" || !this.file) return;
+    if (this.reloading || this.state === "loading") return;
+    this.reloading = true;
+    const token = ++this.seq;
+    cx.spawn(async child => {
+      try {
+        await this.reload(token, child);
+      } catch {
+        if (token === this.seq) { this.stale = true; cx.notify(); }
+      } finally {
+        this.reloading = false;
+      }
+    });
   }
 
   // One exec call, with the machine carried only when there is one: a null
@@ -1283,21 +1590,28 @@ export default class PreviewGreen extends View {
 
   // ----- The Página render (T3) -----
 
-  // A headless browser on the file's machine draws the document at the fixed
-  // viewport into a PNG, and the picture comes back through the same chunked
-  // transport an image uses and lands in the same cache, the mode and the
-  // viewport folded into its key. A cached page renders with no browser call
+  // A headless browser on the file's machine draws the document at the tab's
+  // chosen viewport into a PNG, and the picture comes back through the same
+  // chunked transport an image uses and lands in the same cache, the mode and
+  // the viewport folded into its key. A cached page renders with no browser call
   // — the stat that opened the tab is the only mtime/size look at the file.
-  async renderPage(token, cx) {
+  // `inPlace` keeps the old capture drawn while the new one renders — the
+  // follow reload path; a fresh render (first open, a mode switch, a viewport
+  // change) shows its loading note instead.
+  async renderPage(token, cx, { inPlace = false } = {}) {
     const file = this.file, on = this.target;
     const platform = currentPlatform();
-    const w = PAGE_W, h = PAGE_H;
+    const w = this.viewport.width, h = this.viewport.height;
     const key = cacheKey({ on, path: file, mtime: this.mtime, size: this.size, mode: "page", viewport: `${w}x${h}` });
     const cacheDir = `${appHome()}/data/preview-green`;
     const rel = `data/preview-green/${key}.png`;
-    this.state = "loading";
-    this.loadNote = on ? `Rendering the page with the browser on ${on}…` : "Rendering the page…";
-    cx.notify();
+    if (inPlace && this.state === "ready" && this.rel) {
+      cx.notify();                    // the old capture stays; the chip says it is being replaced
+    } else {
+      this.state = "loading";
+      this.loadNote = on ? `Rendering the page with the browser on ${on}…` : "Rendering the page…";
+      cx.notify();
+    }
 
     // A cached page renders with no browser call at all: the local copy is
     // measured from its header and drawn straight away.
@@ -1308,7 +1622,7 @@ export default class PreviewGreen extends View {
         if (token !== this.seq) return;
         this.pageRel = rel; this.pageDims = dims;
         this.rel = rel; this.dims = dims;
-        this.state = "ready"; this.loadNote = null;
+        this.state = "ready"; this.loadNote = null; this.stale = false;
         cx.notify(); return;
       }
     } catch { /* a miss: the browser draws below */ }
@@ -1379,7 +1693,7 @@ export default class PreviewGreen extends View {
     if (token !== this.seq) return;
     this.pageRel = rel; this.pageDims = dims;
     this.rel = rel; this.dims = dims;
-    this.state = "ready"; this.loadNote = null;
+    this.state = "ready"; this.loadNote = null; this.stale = false;
     cx.notify();
   }
 
@@ -1408,21 +1722,46 @@ export default class PreviewGreen extends View {
         this.state = "ready"; this.loadNote = null;
         cx.notify(); return;
       }
-      this.state = "loading";
-      this.loadNote = this.target ? `Rendering the page with the browser on ${this.target}…` : "Rendering the page…";
-      cx.notify();
-      const token = ++this.seq;
-      cx.spawn(async child => {
-        try {
-          await this.renderPage(token, child);
-        } catch (error) {
-          if (token !== this.seq) return;
-          this.fail("failed", String(error?.message ?? error));
-          child.notify();
-        }
-      });
+      this.spawnPageRender(cx);
       return;
     }
+    cx.notify();
+  }
+
+  // A fresh page render, under its own token: the loading note goes up first,
+  // and a superseded render cannot write into the tab. The follow reload and
+  // the viewport change land here too — the render itself is the same call.
+  spawnPageRender(cx) {
+    this.state = "loading";
+    this.loadNote = this.target ? `Rendering the page with the browser on ${this.target}…` : "Rendering the page…";
+    cx.notify();
+    const token = ++this.seq;
+    cx.spawn(async child => {
+      try {
+        await this.renderPage(token, child);
+      } catch (error) {
+        if (token !== this.seq) return;
+        this.fail("failed", String(error?.message ?? error));
+        child.notify();
+      }
+    });
+  }
+
+  // A viewport choice from the bar: remembered for the next open under the
+  // shared key, and a page on screen is drawn again — a new capture at the
+  // new size, under the cache key the viewport already folds into.
+  setViewport(width, height, cx) {
+    const next = clampViewport(width, height);
+    if (viewportEquals(next, this.viewport)) return;
+    this.viewport = next;
+    try { setShared(VIEWPORT_KEY, `${next.width}x${next.height}`); } catch { /* the tab still re-renders */ }
+    if (this.mode === "page" && this.canPage) this.spawnPageRender(cx);
+  }
+
+  // A zoom choice from the bar: redraw only — never a new capture.
+  setZoom(zoom, cx) {
+    if (zoom === this.zoom) return;
+    this.zoom = zoom;
     cx.notify();
   }
 
@@ -1434,16 +1773,62 @@ export default class PreviewGreen extends View {
       .child(div().flex_none().text_size(11).text_color(t.muted).child(label));
   }
 
-  // One mode button, styled like the bar's chips. `active` is the mode in
-  // use, so an html's switch shows where you are.
-  modeButton(t, label, id, active) {
+  // One bar button, styled like the mode buttons: compact, quiet, lit when it
+  // is the active choice. `action` gets the click's cx.
+  barButton(t, label, action, { active = false } = {}) {
     return div().flex_none().h(22).px(9).rounded(6).items_center().justify_center()
       .cursor_pointer()
       .bg(active ? t.selection : t.background)
       .border_1().border_color(active ? t.accent : t.border)
       .text_size(11).text_color(active ? t.foreground : t.muted)
       .child(label)
-      .on_click((_event, cx) => this.setMode(id, cx));
+      .on_click((_event, cx) => action(cx));
+  }
+
+  // One mode button, styled like the bar's chips. `active` is the mode in
+  // use, so an html's switch shows where you are.
+  modeButton(t, label, id, active) {
+    return this.barButton(t, label, cx => this.setMode(id, cx), { active });
+  }
+
+  // The Refrescar button: re-stat and reload, whatever the stat says.
+  refreshButton(t) {
+    return this.barButton(t, REFRESH_LABEL, cx => this.refresh(cx));
+  }
+
+  // The page viewport's controls: the width and height presets, the active
+  // one lit. Only a page on screen shows them — a picture has no viewport.
+  viewportSwitch(t) {
+    return h_flex().flex_none().gap(6).items_center()
+      .child(div().flex_none().text_size(11).text_color(t.dim).child("ancho"))
+      .children(PAGE_WIDTHS.map(w =>
+        this.barButton(t, String(w), cx => this.setViewport(w, this.viewport.height, cx),
+          { active: this.viewport.width === w })))
+      .child(div().flex_none().text_size(11).text_color(t.dim).child("alto"))
+      .children(PAGE_HEIGHTS.map(h =>
+        this.barButton(t, String(h), cx => this.setViewport(this.viewport.width, h, cx),
+          { active: this.viewport.height === h })));
+  }
+
+  // The zoom controls: Ajustar (the fitted draw) and 1:1 as buttons, − and +
+  // walking the ladder, and the percentage when the draw is not Ajustar.
+  zoomSwitch(t) {
+    return h_flex().flex_none().gap(6).items_center()
+      .child(this.barButton(t, zoomLabel(ZOOM_FIT), cx => this.setZoom(ZOOM_FIT, cx), { active: this.zoom === ZOOM_FIT }))
+      .child(this.barButton(t, "1:1", cx => this.setZoom(1, cx), { active: this.zoom === 1 }))
+      .child(this.barButton(t, "−", cx => this.setZoom(zoomStep(this.zoom, -1), cx)))
+      .child(this.barButton(t, "+", cx => this.setZoom(zoomStep(this.zoom, 1), cx)))
+      .when(this.zoom !== ZOOM_FIT, el => el.child(
+        div().flex_none().min_w(38).text_size(11).text_color(t.muted).child(zoomLabel(this.zoom))));
+  }
+
+  // The follow chips: what the follow is saying right now — siguiendo while
+  // the tab watches the file, desactualizado when the screen is older than it.
+  followChipRow(t) {
+    const colors = { desactualizado: t.blocked, siguiendo: t.working };
+    return h_flex().flex_none().gap(8).items_center()
+      .children(followChips({ stale: this.stale, following: !this.closed })
+        .map(label => this.chip(t, label, colors[label] ?? t.muted)));
   }
 
   // The bar's mode control: an html gets the two-button Estructura/Fuente
@@ -1470,12 +1855,18 @@ export default class PreviewGreen extends View {
           .child(this.target ? `${this.target} · ${this.file}` : this.file))
         .when(this.state === "loading", el => el.child(this.chip(t, "Loading…", t.working)))
         .when(this.state === "error", el => el.child(this.chip(t, "not shown", t.muted)))
+        .when(this.kind === "html", el => el.child(this.followChipRow(t)))
         .child(this.chip(t, this.target ?? "this computer", this.target ? t.accent : t.muted))
         .child(this.chip(t, "read-only", t.muted))
         .when(modesFor(this.kind ?? "", { page: this.canPage }).length > 0
           && (this.state === "ready"
             || (this.state === "error" && this.kind === "html" && this.text !== null)),
-          el => el.child(this.modeSwitch(t))))
+          el => el.child(this.modeSwitch(t)))
+        .when(this.kind === "html" && this.canPage && this.mode === "page",
+          el => el.child(this.viewportSwitch(t)))
+        .when(this.state === "ready" && this.dims && (this.mode === "page" || this.mode === "picture"),
+          el => el.child(this.zoomSwitch(t)))
+        .when(this.kind === "html", el => el.child(this.refreshButton(t))))
       .when(!this.file, el => el.child(div().flex_1()).child(this.chip(t, "no file", t.muted)));
   }
 
@@ -1510,7 +1901,7 @@ export default class PreviewGreen extends View {
       return v_flex().id("preview-green-page").flex_1().min_h(0)
         .child(div().flex_none().px(14).py(6).border_b(1).border_color(t.border)
           .text_size(11).text_color(t.muted)
-          .child(pageNote({ machine: this.target, width: PAGE_W, height: PAGE_H })))
+          .child(pageNote({ machine: this.target, width: this.viewport.width, height: this.viewport.height })))
         .child(this.picture(t));
     }
     // An html document in Estructura: Herdr's own rich-text render — headings,
@@ -1528,10 +1919,10 @@ export default class PreviewGreen extends View {
     return this.picture(t);
   }
 
-  // The ready picture at its fitted size, inside a scroll region so a tab
-  // smaller than the picture can still see all of it.
+  // The ready picture at its drawn size — the fitted draw, 1:1 or a zoom
+  // step — inside a scroll region so any size can still see all of it.
   picture(t) {
-    const { width, height } = fittedSize(this.mode, this.dims);
+    const { width, height } = drawnSize(this.mode, this.dims, this.zoom, this.viewport);
     return v_flex().id("preview-green-picture").flex_1().min_h(0).overflow_scroll().items_start()
       .child(image(this.rel).w(width).h(height));
   }

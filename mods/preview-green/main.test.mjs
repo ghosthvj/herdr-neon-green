@@ -22,7 +22,7 @@ const transformed = source
   .replace(/^export /gm, "");
 const { default: makeGreen } = await import(
   `data:text/javascript,${encodeURIComponent("export default (fake) => {\n" + transformed
-    + "\nreturn { CHUNK, FILE_LIMIT, PRUNE_FILES, PRUNE_BYTES, BOX_W, BOX_H, TEXT_LIMIT, HEAD_BYTES, PART_CHARS, FETCH_SCRIPT, STAT_SCRIPT, LIST_SCRIPT, JOIN_SCRIPT, MKDIR_SCRIPT, RM_SCRIPT, PAGE_TMP_DIR, PAGE_W, PAGE_H, BROWSER_SCRIPT, RENDER_SCRIPT, imageSize, svgSize, fitScale, fittedSize, prunePlan, parseListing, cacheKey, fnv1a, chunkPlan, partPlan, partName, fetchFailureMessage, formatBytes, editorProps, basenameOf, extOf, kindOf, modesFor, modeLabel, otherFileNote, structureNote, pageNote, fileUrl, browserCommand, renderCommand, fromBase64, decodeBase64Pure, encodeBase64, utf16le, psEscape, psEncodeScript, shellFor, statCommand, fetchCommand, listCommand, joinCommand, mkdirCommand, removeCommand, psStatScript, psFetchScript, psListScript, psJoinScript, psMkdirScript, psRemoveScript, concatBytes };\n}")}`
+    + "\nreturn { CHUNK, FILE_LIMIT, PRUNE_FILES, PRUNE_BYTES, BOX_W, BOX_H, TEXT_LIMIT, HEAD_BYTES, PART_CHARS, FETCH_SCRIPT, STAT_SCRIPT, LIST_SCRIPT, JOIN_SCRIPT, MKDIR_SCRIPT, RM_SCRIPT, PAGE_TMP_DIR, PAGE_W, PAGE_H, BROWSER_SCRIPT, RENDER_SCRIPT, imageSize, svgSize, fitScale, fittedSize, drawnSize, prunePlan, parseListing, cacheKey, fnv1a, chunkPlan, partPlan, partName, fetchFailureMessage, formatBytes, editorProps, basenameOf, extOf, kindOf, modesFor, modeLabel, otherFileNote, structureNote, pageNote, fileUrl, browserCommand, renderCommand, fromBase64, decodeBase64Pure, encodeBase64, utf16le, psEscape, psEncodeScript, shellFor, statCommand, fetchCommand, listCommand, joinCommand, mkdirCommand, removeCommand, psStatScript, psFetchScript, psListScript, psJoinScript, psMkdirScript, psRemoveScript, concatBytes, PAGE_WIDTHS, PAGE_HEIGHTS, DEFAULT_VIEWPORT, VIEWPORT_KEY, parseViewport, clampViewport, viewportFrom, viewportEquals, FOLLOW_TICK, REFRESH_LABEL, refreshDecision, followPlan, followChips, ZOOM_STEPS, ZOOM_FIT, zoomStep, zoomLabel, zoomScale };\n}")}`
 );
 const green = await makeGreen(new Proxy({}, { get: (_t, key) => key === "View" ? class {} : undefined }));
 
@@ -883,6 +883,164 @@ async function withTempDir(fn) {
   }
 }
 
+
+// ----- T9, S12: the viewport presets, their clamp, and the shared round trip.
+
+test("the viewport presets are the spec's tables, the default is today's viewport", () => {
+  assert.deepEqual(green.PAGE_WIDTHS, [1200, 900, 420]);
+  assert.deepEqual(green.PAGE_HEIGHTS, [2000, 4000]);
+  assert.deepEqual(green.DEFAULT_VIEWPORT, { width: green.PAGE_W, height: green.PAGE_H });
+  assert.equal(green.VIEWPORT_KEY, "preview-green.viewport");
+  assert.equal(green.FOLLOW_TICK, 5000);
+  assert.equal(green.REFRESH_LABEL, "Refrescar");
+});
+
+test("parseViewport reads the stored shape and refuses everything else", () => {
+  assert.deepEqual(green.parseViewport("1200x2000"), { width: 1200, height: 2000 });
+  assert.deepEqual(green.parseViewport(" 420x4000 "), { width: 420, height: 4000 });
+  assert.equal(green.parseViewport("1200"), null);
+  assert.equal(green.parseViewport("axb"), null);
+  assert.equal(green.parseViewport("1200x2000x3"), null);
+  assert.equal(green.parseViewport(""), null);
+  assert.equal(green.parseViewport(null), null);
+  assert.equal(green.parseViewport(undefined), null);
+});
+
+test("clampViewport snaps each axis onto its preset table alone", () => {
+  assert.deepEqual(green.clampViewport(1200, 2000), { width: 1200, height: 2000 });
+  assert.deepEqual(green.clampViewport(420, 4000), { width: 420, height: 4000 });
+  assert.deepEqual(green.clampViewport(500, 2500), { width: 420, height: 2000 }, "each axis snaps alone");
+  assert.deepEqual(green.clampViewport(1000, 100), { width: 900, height: 2000 });
+  assert.deepEqual(green.clampViewport(3000, 3000), { width: 1200, height: 2000 }, "past the top, the biggest preset");
+  // A tie on one axis takes the smaller preset.
+  assert.deepEqual(green.clampViewport(660, 2000), { width: 420, height: 2000 });
+  // A value that is not a number falls to the default on that axis.
+  assert.deepEqual(green.clampViewport(NaN, undefined), { width: 1200, height: 2000 });
+});
+
+test("viewportFrom reads whatever the shared key holds, default when nothing", () => {
+  assert.deepEqual(green.viewportFrom("420x2000"), { width: 420, height: 2000 });
+  assert.deepEqual(green.viewportFrom("900x4000"), { width: 900, height: 4000 });
+  assert.deepEqual(green.viewportFrom({ width: 500, height: 4000 }), { width: 420, height: 4000 }, "an object clamps too");
+  assert.deepEqual(green.viewportFrom("garbage"), { width: 1200, height: 2000 });
+  assert.deepEqual(green.viewportFrom(""), { width: 1200, height: 2000 });
+  assert.deepEqual(green.viewportFrom(null), { width: 1200, height: 2000 });
+  assert.deepEqual(green.viewportFrom(undefined), { width: 1200, height: 2000 });
+  assert.deepEqual(green.viewportFrom(7), { width: 1200, height: 2000 });
+  assert.deepEqual(green.viewportFrom({}), { width: 1200, height: 2000 });
+});
+
+test("viewportEquals compares the two axes", () => {
+  assert.equal(green.viewportEquals({ width: 900, height: 2000 }, { width: 900, height: 2000 }), true);
+  assert.equal(green.viewportEquals({ width: 900, height: 2000 }, { width: 900, height: 4000 }), false);
+  assert.equal(green.viewportEquals({ width: 420, height: 2000 }, { width: 900, height: 2000 }), false);
+  assert.equal(green.viewportEquals(null, { width: 900, height: 2000 }), false);
+  assert.equal(green.viewportEquals({ width: 900, height: 2000 }, null), false);
+});
+
+// ----- T9, S12: the zoom ladder and the drawn-size maths.
+
+test("the zoom ladder is the spec's steps and stays on its ends", () => {
+  assert.deepEqual(green.ZOOM_STEPS, [0.5, 0.75, 1, 1.25, 1.5, 2]);
+  assert.equal(green.ZOOM_FIT, "fit");
+  assert.equal(green.zoomStep("fit", 1), 1, "from Ajustar, + anchors on 1:1");
+  assert.equal(green.zoomStep("fit", -1), 1, "from Ajustar, − anchors on 1:1 too");
+  assert.equal(green.zoomStep(1, 1), 1.25);
+  assert.equal(green.zoomStep(1, -1), 0.75);
+  assert.equal(green.zoomStep(1.5, 1), 2);
+  assert.equal(green.zoomStep(1.5, -1), 1.25);
+  assert.equal(green.zoomStep(2, 1), 2, "past the top, the step stays");
+  assert.equal(green.zoomStep(0.5, -1), 0.5, "past the bottom, the step stays");
+  assert.equal(green.zoomStep(7, 1), 1, "an unknown zoom re-anchors on the natural size");
+});
+
+test("the zoom label says Ajustar or the percentage", () => {
+  assert.equal(green.zoomLabel("fit"), "Ajustar");
+  assert.equal(green.zoomLabel(1), "100%");
+  assert.equal(green.zoomLabel(0.5), "50%");
+  assert.equal(green.zoomLabel(0.75), "75%");
+  assert.equal(green.zoomLabel(1.25), "125%");
+  assert.equal(green.zoomLabel(1.5), "150%");
+  assert.equal(green.zoomLabel(2), "200%");
+});
+
+test("zoomScale lands an out-of-ladder zoom on the nearest step", () => {
+  assert.equal(green.zoomScale(1), 1);
+  assert.equal(green.zoomScale(0.8), 0.75);
+  assert.equal(green.zoomScale(3), 2);
+  assert.equal(green.zoomScale(0), 0.5);
+  assert.equal(green.zoomScale(-2), 0.5);
+  assert.equal(green.zoomScale("fit"), 0.5, "a non-number is guarded too");
+});
+
+test("the drawn size: fit keeps the fitted maths, a step multiplies the natural size", () => {
+  // Ajustar: today's behaviour, untouched — and a page fits by its width.
+  assert.deepEqual(green.drawnSize("picture", { width: 3000, height: 2000 }, "fit"), { width: 900, height: 600 });
+  assert.deepEqual(green.drawnSize("page", { width: 1200, height: 2000 }, "fit"), { width: 900, height: 1500 });
+  assert.deepEqual(green.drawnSize("page", { width: 1200, height: 2000 }, "fit", { width: 1200, height: 2000 }),
+    { width: 900, height: 1500 }, "the default viewport gives the same draw");
+  // 1:1 is the natural size, whatever the fitted draw would have done.
+  assert.deepEqual(green.drawnSize("picture", { width: 3000, height: 2000 }, 1), { width: 3000, height: 2000 });
+  assert.deepEqual(green.drawnSize("page", { width: 1200, height: 2000 }, 1), { width: 1200, height: 2000 });
+  // Steps scale the natural size on both axes at once — one scale, no distortion.
+  assert.deepEqual(green.drawnSize("picture", { width: 3000, height: 2000 }, 0.5), { width: 1500, height: 1000 });
+  assert.deepEqual(green.drawnSize("page", { width: 1200, height: 2000 }, 1.25), { width: 1500, height: 2500 });
+  assert.deepEqual(green.drawnSize("page", { width: 1200, height: 2000 }, 2), { width: 2400, height: 4000 });
+  // A page captured at a taller viewport fits by its width against the capture's own height.
+  assert.deepEqual(green.drawnSize("page", { width: 1200, height: 4000 }, "fit", { width: 1200, height: 4000 }),
+    { width: 900, height: 3000 }, "the height scrolls instead of shrinking the width");
+  // Degenerate dims still yield a drawable rect.
+  assert.deepEqual(green.drawnSize("picture", { width: 0, height: 0 }, 1), { width: 1, height: 1 });
+  assert.deepEqual(green.drawnSize("picture", null, 2), { width: 1, height: 1 });
+});
+
+test("the artboard case: a 420-wide capture at 420 viewport draws at its natural size until zoomed", () => {
+  // Ajustar never upscales — the invariant the box keeps.
+  assert.deepEqual(green.drawnSize("page", { width: 420, height: 1200 }, "fit", { width: 420, height: 2000 }),
+    { width: 420, height: 1200 });
+  assert.deepEqual(green.drawnSize("page", { width: 420, height: 1200 }, 1, { width: 420, height: 2000 }),
+    { width: 420, height: 1200 });
+  // The steps are how a narrow artboard fills the tab: 2× lands at 840 wide.
+  assert.deepEqual(green.drawnSize("page", { width: 420, height: 1200 }, 2, { width: 420, height: 2000 }),
+    { width: 840, height: 2400 });
+  assert.deepEqual(green.drawnSize("page", { width: 420, height: 1200 }, 0.5, { width: 420, height: 2000 }),
+    { width: 210, height: 600 });
+});
+
+// ----- T9, S11: the refresh decision, the follow plan, and the bar's chips.
+
+test("the refresh decision: equal stays, any change reloads, a failed stat says stale", () => {
+  assert.equal(green.refreshDecision({ size: 100, mtime: 5 }, { size: 100, mtime: 5 }), "same");
+  assert.equal(green.refreshDecision({ size: 100, mtime: 5 }, { size: 100, mtime: 6 }), "changed", "a newer mtime");
+  assert.equal(green.refreshDecision({ size: 100, mtime: 5 }, { size: 101, mtime: 5 }), "changed", "a changed size");
+  assert.equal(green.refreshDecision({ size: 100, mtime: 5 }, { size: 99, mtime: 6 }), "changed", "either axis is enough");
+  assert.equal(green.refreshDecision({ size: 100, mtime: 5 }, null), "stale", "a failed stat");
+  assert.equal(green.refreshDecision({ size: 100, mtime: 5 }, { size: 100 }), "stale", "a half stat");
+  assert.equal(green.refreshDecision({ size: 100, mtime: 5 }, {}), "stale");
+  assert.equal(green.refreshDecision(null, { size: 100, mtime: 5 }), "same", "no stat to compare yet: keep the screen");
+  assert.equal(green.refreshDecision({ size: null, mtime: null }, { size: 100, mtime: 5 }), "same");
+});
+
+test("followPlan turns one decision into the next state, and a failed stat never spams", () => {
+  assert.deepEqual(green.followPlan({ stale: false, decision: "changed" }),
+    { reload: true, stale: true, notify: true });
+  assert.deepEqual(green.followPlan({ stale: true, decision: "same" }),
+    { reload: false, stale: false, notify: true }, "clearing the chip is worth one redraw");
+  assert.deepEqual(green.followPlan({ stale: false, decision: "same" }),
+    { reload: false, stale: false, notify: false }, "a quiet tick says nothing");
+  assert.deepEqual(green.followPlan({ stale: false, decision: "stale" }),
+    { reload: false, stale: true, notify: true }, "one chip, one redraw");
+  assert.deepEqual(green.followPlan({ stale: true, decision: "stale" }),
+    { reload: false, stale: true, notify: false }, "no notification per failing tick");
+});
+
+test("the follow chips are the bar's words, stale first", () => {
+  assert.deepEqual(green.followChips({ stale: false, following: true }), ["siguiendo"]);
+  assert.deepEqual(green.followChips({ stale: true, following: true }), ["desactualizado", "siguiendo"]);
+  assert.deepEqual(green.followChips({ stale: true, following: false }), ["desactualizado"]);
+  assert.deepEqual(green.followChips({}), []);
+  assert.deepEqual(green.followChips({ stale: false, following: false }), []);
+});
 
 // The live app refused two module mistakes before this landed: `node:*` does
 // not resolve in Herdr's sandbox, and `TextView` is exported by `gpui-base` on
