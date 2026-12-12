@@ -265,8 +265,10 @@ cuerpo muestra el progreso —bytes bajados y pedazo n de m—, y la barra manti
 (`Preview`, `Loading…`, `read-only`) junto al nombre de la máquina de la lectura.
 
 Lo bajado queda en la caché del home de Herdr, `data/preview-green/`, con clave
-`sha256(máquina, ruta, mtime, tamaño)`: un archivo sin cambios se dibuja desde la caché sin bajar un
-byte otra vez, y un `mtime` nuevo vuelve a bajarlo. La caché se poda a **200 archivos / 500 MB**,
+`FNV-1a(máquina, ruta, mtime, tamaño)` y el tamaño en hex: un archivo sin cambios se dibuja desde la
+caché sin bajar un byte otra vez, y un `mtime` nuevo vuelve a bajarlo. El runtime de mods de Herdr no
+trae módulos de Node —no hay `fs` ni `crypto`—, así que los bytes se escriben con la API de texto de
+Herdr y el shell del equipo (PowerShell en Windows, `sh` en el resto), y el hash es propio. La caché se poda a **200 archivos / 500 MB**,
 primero los más viejos. Cada fallo nombra su causa en el cuerpo — el archivo no está, la máquina no
 pudo correr el script, un pedazo falló, el header no se entendió, el archivo pasó el tope, el contenido
 es binario —, nunca un panel vacío.

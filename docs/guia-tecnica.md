@@ -429,7 +429,8 @@ como HTML, siempre leído de la máquina del space. No tiene entrada propia en l
 nace de la entrada **Ver** que el parche de `better-files` añade a la fila y a la barra del visor, o
 de un `tab.new` con `props { file, on }`. La máquina la elige la misma escalera del editor: la `on` de
 los props gana, después la del space de la pestaña, y si no hay, esta computadora — en ese último caso
-la lectura corre con `fs/promises` de Node, sin shell. `mod.json` es
+la lectura corre con el shell de ese equipo —`sh`, o `powershell.exe` en Windows— porque el runtime
+de mods no tiene `fs`. `mod.json` es
 `{ "place": "none", "title": "Preview" }`: el mod no aparece en ningún panel, sólo en pestañas.
 
 El tipo de archivo lo decide la extensión, y cada uno abre en su modo:
@@ -454,15 +455,19 @@ tail -c +$((start+1)) "$p" | head -c "$count" | base64 | tr -d '\n'
 ```
 
 Sin `base64 -w0`, que BSD/macOS no tienen: `tr -d '\n'` aplana la salida. Los pedazos se decodifican
-con `Buffer.from(text, "base64")`, se concatenan y se escriben una vez. El tamaño y el `mtime` se
+con `atob` —o con el decodificador propio del mod cuando el sandbox no lo trae—, se concatenan y se
+escriben una vez: `writeTextFile` deja el base64 en pedazos de 1.000.000 de caracteres y un solo
+comando del shell los une, decodifica a un `.tmp` y renombra, para que nunca quede medio archivo
+donde va la imagen. El tamaño y el `mtime` se
 consultan en la misma llamada de `sh` — `stat -c "%s %Y"`, con la forma BSD `stat -f "%z %m"` como
 segunda —, porque la clave de caché necesita ambos y el tope necesita el tamaño antes de bajar un
 byte. La salida 44 es la de un archivo que no está, y el cuerpo lo dice. El SVG es texto: va entero por
 `readTextFile`, sin pedazos, y se cachea tal cual.
 
 **La caché.** Vive en `<appHome>/data/preview-green/` y su clave es
-`sha256(máquina, ruta, mtime, tamaño)` truncada a 32 hex, con los campos separados por NUL para que
-ninguno se mezcle con el siguiente. Un archivo sin cambios se dibuja desde la caché sin bajar un byte;
+`FNV-1a(máquina, ruta, mtime, tamaño)` y el tamaño en hex, con los campos separados por NUL para que
+ninguno se mezcle con el siguiente. El hash es propio y no `sha256` porque el runtime no expone
+`crypto`: para una clave de caché alcanza, y la prueba fija que cada campo la cambie. Un archivo sin cambios se dibuja desde la caché sin bajar un byte;
 un `mtime` nuevo vuelve a bajarlo. Se poda a **200 archivos / 500 MB**, primero los más viejos. Vive
 en `data/` y no en `mods/` a propósito: una escritura bajo `mods/` recarga el mod.
 
