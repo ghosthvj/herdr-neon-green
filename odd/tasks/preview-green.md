@@ -42,7 +42,8 @@ machine comes from `props().on`, then the space this tab belongs to, then this c
 machine and the read carries it.
 
 S7 — A picture is fetched once per change, not per paint: Rule: the cache key is
-`sha256(machine, path, mtime, size)`, the file lands in `data/preview-green/`, and an
+`FNV-1a(machine, path, mtime, size)` plus the size in hex — no hash module exists in the
+runtime (S9), and a cache key needs no cryptography, the file lands in `data/preview-green/`, and an
 unchanged file is drawn from cache without touching the network. Observable: a second
 open of the same file issues no byte read; a changed mtime fetches again.
 
@@ -50,6 +51,15 @@ S8 — Big and broken files degrade with a reason, never with an empty panel: Ru
 are capped (2 MB per chunk, 50 MB per file) and every failure names its cause in the
 body. Observable: an over-cap file, a missing file, a machine without `sh`, and a failed
 chunk each show their own sentence.
+
+S9 — The mod runtime is not Node, and the live app proved it: *"preview-green did not
+load. cannot resolve module \"node:fs/promises\" from \\?\C:\Users\Ghost\.config\herdr-app\mods\preview-green\main.js?v=15"*.
+Rule: the mod imports only `herdr`, `gpui-kit` and `gpui-base`, and uses JS globals
+(`btoa`/`atob`) at most; every file operation on the app's computer goes through `exec`
+with that platform's own shell (PowerShell on Windows, `sh` elsewhere), because Herdr's
+API exposes text files only. No `node:*`, no `Buffer`, no `crypto`, no `fs`. Observable:
+`herdr-app check` loads the mod and the tab renders; a text-file-only API surface is what
+the code uses.
 
 ## Tasks
 
@@ -60,12 +70,16 @@ chunk each show their own sentence.
 | T4 `better-files` **Ver** entry (row menu + viewer bar) | S2 | inline | dff0fbb |
 | T3 HTML Página (headless browser on the remote) — deferred by L4 | S1 S5 | inline | |
 | T5 Docs (README, guía técnica) and verification | all | inline | bb77354 |
+| T6 Transport without Node builtins: local shell writes, JS hash and base64 | S1 S7 S8 S9 | inline | |
+| T7 Docs correction for the T6 transport | all | inline | |
 
 Slice record, one commit per work unit: T1 5264b6d (961 lines — the mod, its tests and
 this document together, because a mod is not reviewable apart from the tests that pin it);
 T2 90f7ddf (269 — HTML modes and the SVG toggle); T4 dff0fbb (375 — installer group, the
 regenerated bundle and the two Ver patches with their tests); T5 bb77354 (206 — README,
-guide and the task table). Feature total: 10 files, 1804 insertions, 84 deletions.
+guide and the task table). Feature total after T6: the transport rewrite (T6) lands as its own commit — it replaces
+the Node-only helpers the live app rejected, and T7 corrects the two documents that still
+describe `sha256` and `Buffer`.
 
 T4 record: shipped from the installer — asset group `preview` (the mod's three files in
 the embedded bundle, `--only preview`), the better-files **Ver** entries (patch ids
@@ -96,3 +110,16 @@ cache under `data/` because a write under `mods/` reloads the mod).
 
 Decision (L4) — no webview: Herdr issue #1082 is open; T2 uses `TextView.html`
 (structure, no CSS), T3 defers CSS fidelity to a headless browser on the remote.
+
+L5 — Run on the user's Windows box, `python3 refresh-mod-clones.py --home "/mnt/c/Users/Ghost/.config/herdr-app" --force`, "assets 10 created 3 · replaced 1 · up to date 6 · not replaced 0 / better-files patched ... 3 patches / 0 warning(s)". Clicking Ver on an image and on an HTML file both showed: "preview-green did not load. cannot resolve module \"node:fs/promises\" from \\?\C:\Users\Ghost\.config\herdr-app\mods\preview-green\main.js?v=15". Fix the files; Herdr retries on save.
+
+Evidence — `api/herdr.d.ts` (0.1.21, 578 lines) declares `readTextFile(path, {on})`,
+`writeTextFile(path, text, expected)`, `home()`, `appHome()`, `pickFiles`, `watchFolder`
+and no byte-file API at all; the changelog (0.1.19-0.1.21) never mentions Node builtins
+for mods. `btoa` is used by `mods/editor-green/main.js` and works in the live app, so the
+JS sandbox provides the base64 globals even though the typings do not declare them.
+
+Evidence — the pattern that works today: `files-preview/fetch.js:43-47` calls
+`exec("sh", …)` with no `on` to stat a LOCAL absolute path, and `better-files` copies
+local pictures with a per-platform shell (`pickCopyImage(…, window()?.platform, …)`,
+`files/shell/windows.js` builds the PowerShell side).

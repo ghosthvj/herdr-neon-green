@@ -1,19 +1,54 @@
 // One file in its own tab — a picture, an HTML document or an SVG — drawn or
 // rendered from bytes fetched off the machine the space lives on. Nothing here
-// assumes the file is on the computer the app runs on: local files go through
-// Node fs/promises (stat/readFile, no shell), remote ones through
-// exec("sh", …, { on }) — the machine is chosen by the same ladder
-// editor-green uses (an `on` in props wins, then the space this tab belongs
-// to, then this computer). This is T2: image mode (T1) plus HTML and SVG text.
-// An .html/.htm/.xhtml file opens as Estructura — Herdr's own TextView.html,
-// the rich-text render (headings, lists, tables, links), with no CSS by
-// design; the body says so in one line, and a CSS-faithful page stays T3, a
-// headless browser on the remote, still pending. Estructura switches to
-// Fuente, the same text with syntax colors, and an .svg — which still opens
-// as a picture — carries a Ver código button to that same source view. Any
-// other file gets one sentence naming what it is and pointing at Edit in the
-// same Files row: this mod is not a generic viewer. The Ver entry in
-// better-files ships with the installer and opens this tab (T4).
+// may assume the mod runtime is Node, and the live app proved it is not: on
+// the user's Windows machine every Ver click answered
+//
+//   preview-green did not load. cannot resolve module "node
+//   :fs/promises" from \\?\C:\Users\Ghost\.config\herdr-app\mods\preview-green\main.js?v=15
+//
+// (the quote is wrapped mid-name so a grep for that banned prefix over this
+// folder stays clean — the mod imports none of it). Herdr's API exposes text
+// files only — readTextFile and writeTextFile — and no hash module either, so
+// the transport moves bytes through shells and does its arithmetic in plain
+// JS:
+//
+//   - Only herdr, gpui-kit and gpui-base are imported. btoa comes from the JS
+//     globals (proven in the live app by editor-green); atob decodes when it
+//     is present, with a small pure decoder behind it because atob itself is
+//     not proven.
+//   - Every read of a file is exec, never a direct file call: on the space's
+//     machine through sh (the same scripts editor-green proves), and on the
+//     app's own computer through the platform's own shell — PowerShell on
+//     Windows (window()?.platform === "windows"), sh everywhere else. Stat,
+//     ranged reads, the cache join and the cache prune all go that way.
+//   - Windows commands run as powershell.exe -NoProfile -NonInteractive
+//     -EncodedCommand <base64 of the UTF-16LE script>, with every path
+//     embedded in the script text and single-quote-escaped ('' doubled), so
+//     nothing depends on argv quoting. The ranged read is a FileStream
+//     (Seek/Read), not a whole-file read per chunk, and the cache write is
+//     [IO.File]::WriteAllBytes plus one rename.
+//   - The cache key is FNV-1a 32-bit over machine, path, mtime and size (no
+//     hash module to reach for), hex-padded, with the size in hex beside it.
+//   - The picture write goes through writeTextFile only: the base64 is
+//     written in parts of at most 1,000,000 characters (names <key>.NNN.b64,
+//     zero-padded so a lexical sort keeps the order), then ONE local shell
+//     call joins them, decodes into <key>.<ext>.tmp and renames it in place
+//     in the same call — a half-written file never sits where the picture
+//     should be. A failed part write and a failed decode each get their own
+//     sentence in the body; the parts are cleaned best-effort.
+//   - The cache prune lists the folder through the local shell too (there is
+//     no directory API to call) and hands the listing to the same pure plan.
+//
+// This is T2: image mode (T1) plus HTML and SVG text. An .html/.htm/.xhtml
+// file opens as Estructura — Herdr's own TextView.html, the rich-text render
+// (headings, lists, tables, links), with no CSS by design; the body says so in
+// one line, and a CSS-faithful page stays T3, a headless browser on the
+// remote, still pending. Estructura switches to Fuente, the same text with
+// syntax colors, and an .svg — which still opens as a picture — carries a
+// Ver código button to that same source view. Any other file gets one
+// sentence naming what it is and pointing at Edit in the same Files row: this
+// mod is not a generic viewer. The Ver entry in better-files ships with the
+// installer and opens this tab (T4).
 //
 // Why an Editor for a read-only view: the source mode colors syntax with
 // EditorState's language/syntax options, and no other API in the kit colors
@@ -31,32 +66,35 @@
 // text capped at 8 MiB and base64 inflates bytes by 4/3: a single 6 MB picture
 // would not survive one call. Each exec reads ~2,000,000 bytes (tail -c +start
 // | head -c count) and prints them as base64 without newlines — no `base64
-// -w0`, which BSD/macOS coreutils lack. The chunks are decoded with
-// Buffer.from(text, "base64"), concatenated, and written once into the cache.
-// The machine side needs `sh`; a host without it (Windows) answers with a
-// rejection that the body spells out. SVG is text: readTextFile(path, { on })
-// carries it whole, no chunking, and the text itself is cached.
+// -w0`, which BSD/macOS coreutils lack. The chunks are decoded with atob (or
+// the pure decoder behind it) and joined in JS. The machine side needs `sh`; a
+// remote host without it answers with a rejection that the body spells out.
+// SVG is text: readTextFile(path, { on }) carries it whole, no chunking, and
+// the text itself is cached through writeTextFile.
 //
 // The cache lives in <appHome>/data/preview-green/, keyed by
-// sha256(machine, path, mtime, size): an unchanged file is drawn from cache and
-// not a byte is fetched again; a changed mtime re-fetches. It is `data/`, never
-// `mods/`, because a write under mods/ reloads the mod. `image()` is handed the
-// app-home-relative path; fs gets the absolute one. The cache is pruned to 200
-// files / 500 MB, oldest first.
+// FNV-1a(machine, path, mtime, size): an unchanged file is drawn from cache
+// and not a byte is fetched again; a changed mtime re-fetches. It is `data/`,
+// never `mods/`, because a write under mods/ reloads the mod. `image()` is
+// handed the app-home-relative path; the shell gets the absolute one. The
+// cache is pruned to 200 files / 500 MB, oldest first.
 //
 // `image()` fills the rect it is given and the mod API has no `object_fit`, so
 // the natural size is parsed from the file header (PNG IHDR, GIF, a JPEG SOFn
 // scan, WebP VP8/VP8L/VP8X, SVG width/height/viewBox) and the picture is
 // scaled to fit a nominal 900×640 box, never upscaled past 1:1 — that is what
-// keeps a 3000×2000 photo from distorting inside a 900×640 rect. A size that
+// keeps a 3000×2000 photo from distorting inside a 900×640 rect. The header is
+// measured from the first ~128 KiB, decoded in JS from a ranged read through
+// the local shell — on a cache hit that is the only read at all. A size that
 // cannot be read is not drawn: stretching an unknown picture is worse than a
 // sentence explaining why nothing is shown.
 //
 // Caps and failures each get their own sentence in the body, never an empty
 // panel: 2 MB per chunk, 50 MB per file (refused with its size named), missing
-// file (the script exits 44), a machine that cannot run the script, a failed
-// chunk, and a header the parser cannot read. A Loading… state with the bytes
-// fetched so far is expected while chunks arrive.
+// file (the script exits 44), a shell that cannot run the script, a failed
+// chunk, a failed cache write, a failed cache join, and a header the parser
+// cannot read. A Loading… state with the bytes fetched so far is expected
+// while chunks arrive.
 //
 // Keys are not set by the mod (there is nothing to save); Herdr takes
 // shortcuts from the app's keys.json only. The bar names the machine the read
@@ -64,9 +102,7 @@
 // shows the file's size and the machine.
 import { View, div, image, TextView } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { props, appHome, exec, notify, readTextFile, spaces, theme } from "herdr";
-import { stat, readFile, writeFile, mkdir, readdir, unlink, open } from "node:fs/promises";
-import { createHash } from "node:crypto";
+import { props, appHome, exec, notify, readTextFile, writeTextFile, spaces, theme, window } from "herdr";
 
 // ----- Shared constants and pure helpers; the node tests beside this file
 // ----- call them without a running Herdr.
@@ -85,6 +121,10 @@ export const FILE_LIMIT = 50 * 1024 * 1024;
 // the body never shows a truncated document.
 export const TEXT_LIMIT = 1024 * 1024;
 
+// One base64 part per writeTextFile call: 1,000,000 characters, comfortably
+// under any single-call text limit, zero-padded part names keep the order.
+export const PART_CHARS = 1_000_000;
+
 // The nominal box the picture is scaled into — roughly a tab's body. Fitting
 // happens against this, never against a measured layout, because the mod API
 // has no object_fit: the rect `image()` gets must already have the right shape.
@@ -95,9 +135,9 @@ export const BOX_H = 640;
 export const PRUNE_FILES = 200;
 export const PRUNE_BYTES = 500 * 1024 * 1024;
 
-// One chunk read, machine side: exit 44 names a missing file so the body can
-// say so, `tail -c +$((start+1))` is 1-based, and `tr -d '\n'` flattens the
-// base64 (base64 -w0 does not exist on BSD/macOS).
+// One chunk read, machine side (sh, remote or local): exit 44 names a missing
+// file so the body can say so, `tail -c +$((start+1))` is 1-based, and
+// `tr -d '\n'` flattens the base64 (base64 -w0 does not exist on BSD/macOS).
 export const FETCH_SCRIPT = `p=$1; start=$2; count=$3
 [ -e "$p" ] || exit 44
 tail -c +$((start+1)) "$p" | head -c "$count" | base64 | tr -d '\\n'`;
@@ -107,6 +147,267 @@ tail -c +$((start+1)) "$p" | head -c "$count" | base64 | tr -d '\\n'`;
 export const STAT_SCRIPT = `p=$1
 [ -e "$p" ] || exit 44
 stat -c "%s %Y" "$p" 2>/dev/null || stat -f "%z %m" "$p"`;
+
+// One folder listing for the cache prune: name, tab, size, tab, epoch mtime
+// per line, files only — the same three fields the Windows listing emits.
+// A missing folder is an empty success.
+export const LIST_SCRIPT = `p=$1
+[ -d "$p" ] || exit 0
+for f in "$p"/*; do
+  [ -f "$f" ] || continue
+  s=$(stat -c %s "$f" 2>/dev/null) || s=$(stat -f %z "$f" 2>/dev/null) || continue
+  m=$(stat -c %Y "$f" 2>/dev/null) || m=$(stat -f %m "$f" 2>/dev/null) || continue
+  printf '%s\\t%s\\t%s\\n' "\${f##*/}" "$s" "$m"
+done`;
+
+// The one cache write on the shell: join the numbered base64 parts in order,
+// decode (GNU -d first, BSD/macOS -D second), keep the parts' tmp file only
+// when the decode truly produced bytes, then remove the parts and rename the
+// tmp file into place in this same call. A half file never survives a crash:
+// the target name only ever appears fully written. Exit 70 names a failed
+// join so the body can say so.
+export const JOIN_SCRIPT = `d=$1; key=$2; ext=$3; n=$4
+i=0
+while [ "$i" -lt "$n" ]; do
+  cat "$(printf '%s/%s.%03d.b64' "$d" "$key" "$i")" || { rm -f "$d/$key.tmp" "$d/$key.$ext.tmp"; exit 70; }
+  i=$((i+1))
+done > "$d/$key.tmp"
+if base64 -d "$d/$key.tmp" > "$d/$key.$ext.tmp" 2>/dev/null || base64 -D "$d/$key.tmp" > "$d/$key.$ext.tmp" 2>/dev/null; then
+  [ -s "$d/$key.$ext.tmp" ] || { rm -f "$d/$key.tmp" "$d/$key.$ext.tmp"; exit 70; }
+  rm -f "$d/$key.tmp" "$d/$key".*.b64
+  mv -f "$d/$key.$ext.tmp" "$d/$key.$ext"
+else
+  rm -f "$d/$key.tmp" "$d/$key.$ext.tmp"
+  exit 70
+fi`;
+
+// The cache folder is made by the shell too; the first picture write of the
+// session runs it once.
+export const MKDIR_SCRIPT = `mkdir -p "$1"`;
+
+// Best-effort removal of named files inside one folder (stale cache parts,
+// pruned entries): every name is one argv, never an interpolated path.
+export const RM_SCRIPT = `d=$1; shift
+bad=0
+for n in "$@"; do
+  rm -f -- "$d/$n" || bad=1
+done
+exit $bad`;
+
+// ----- The Windows side: PowerShell 5.1, one script per operation, every
+// ----- variable embedded in the script text (single quotes doubled) so the
+// ----- argv carries only fixed flags plus the encoded command itself.
+
+// `'` doubled inside a single-quoted PowerShell literal; nothing else needs
+// care because the script travels as base64-encoded UTF-16LE, not as argv.
+export function psEscape(value) {
+  return "'" + String(value).replace(/'/g, "''") + "'";
+}
+
+// PowerShell-escaped paths embedded in each script below.
+
+export function psStatScript(file) {
+  return `$ErrorActionPreference = 'Stop'
+$p = ${psEscape(file)}
+if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { exit 44 }
+$i = Get-Item -LiteralPath $p
+$t = $i.LastWriteTimeUtc.Ticks - 621355968000000000
+[Console]::Out.Write([string]$i.Length + ' ' + [string][long](($t - ($t % 10000000)) / 10000000))`;
+}
+
+export function psFetchScript(file, start, count) {
+  return `$ErrorActionPreference = 'Stop'
+$p = ${psEscape(file)}
+if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { exit 44 }
+$f = [IO.File]::OpenRead($p)
+try {
+  $start = ${Number(start)}; $c = ${Number(count)}
+  if ($start -ge $f.Length) { return }
+  $null = $f.Seek($start, 'Begin')
+  $b = New-Object byte[] $c
+  $n = 0
+  while ($n -lt $c) {
+    $r = $f.Read($b, $n, $c - $n)
+    if ($r -le 0) { break }
+    $n += $r
+  }
+  if ($n -gt 0) { [Console]::Out.Write([Convert]::ToBase64String($b, 0, $n)) }
+} finally { $f.Dispose() }`;
+}
+
+export function psListScript(dir) {
+  return `$ErrorActionPreference = 'Stop'
+$d = ${psEscape(dir)}
+if (-not (Test-Path -LiteralPath $d -PathType Container)) { return }
+Get-ChildItem -LiteralPath $d -File | ForEach-Object {
+  $t = $_.LastWriteTimeUtc.Ticks - 621355968000000000
+  $u = [long](($t - ($t % 10000000)) / 10000000)
+  [Console]::Out.Write($_.Name + [char]9 + [string]$_.Length + [char]9 + [string]$u + [char]10)
+}`;
+}
+
+export function psJoinScript(dir, key, ext, count) {
+  return `$ErrorActionPreference = 'Stop'
+$d = ${psEscape(dir)}
+$key = ${psEscape(key)}
+$ext = ${psEscape(ext)}
+$n = ${Number(count)}
+$ms = New-Object System.IO.MemoryStream
+try {
+  for ($i = 0; $i -lt $n; $i++) {
+    $part = Join-Path $d ($key + '.' + $i.ToString('000') + '.b64')
+    $bytes = [Convert]::FromBase64String([IO.File]::ReadAllText($part).Trim())
+    $ms.Write($bytes, 0, $bytes.Length)
+  }
+  if ($ms.Length -eq 0) { exit 70 }
+  $tmp = Join-Path $d ($key + '.' + $ext + '.tmp')
+  [IO.File]::WriteAllBytes($tmp, $ms.ToArray())
+  $final = Join-Path $d ($key + '.' + $ext)
+  Get-ChildItem -LiteralPath $d -File -Filter ($key + '.*.b64') -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+  Move-Item -LiteralPath $tmp -Destination $final -Force
+} finally { $ms.Dispose() }`;
+}
+
+export function psMkdirScript(dir) {
+  return `$ErrorActionPreference = 'Stop'
+New-Item -ItemType Directory -Force -Path ${psEscape(dir)} | Out-Null`;
+}
+
+export function psRemoveScript(dir, names) {
+  return `$ErrorActionPreference = 'SilentlyContinue'
+$d = ${psEscape(dir)}
+foreach ($n in @(${names.map(psEscape).join(",")})) {
+  Remove-Item -LiteralPath (Join-Path $d $n) -Force
+}
+exit 0`;
+}
+
+// ----- Commands: what exec gets, per platform. `on` set means the space's
+// ----- machine (sh, always); on the app's own computer window()?.platform
+// ----- picks PowerShell for "windows" and sh for everything else.
+
+export const POWERSHELL = "powershell.exe";
+const PS_FLAGS = ["-NoProfile", "-NonInteractive", "-EncodedCommand"];
+
+export function shellFor(platform) {
+  return platform === "windows" ? "powershell" : "sh";
+}
+
+function shCommand(script, args) {
+  return { program: "sh", argv: ["-c", script, "preview-green", ...args] };
+}
+
+function psCommand(script) {
+  return { program: POWERSHELL, argv: [...PS_FLAGS, psEncodeScript(script)] };
+}
+
+export function statCommand(file, on = null, platform = null) {
+  if (!on && shellFor(platform) === "powershell") return psCommand(psStatScript(file));
+  return shCommand(STAT_SCRIPT, [file]);
+}
+
+export function fetchCommand(file, start, count, on = null, platform = null) {
+  if (!on && shellFor(platform) === "powershell") return psCommand(psFetchScript(file, start, count));
+  return shCommand(FETCH_SCRIPT, [file, String(start), String(count)]);
+}
+
+export function listCommand(dir, platform = null) {
+  if (shellFor(platform) === "powershell") return psCommand(psListScript(dir));
+  return shCommand(LIST_SCRIPT, [dir]);
+}
+
+export function joinCommand(dir, key, ext, count, platform = null) {
+  if (shellFor(platform) === "powershell") return psCommand(psJoinScript(dir, key, ext, count));
+  return shCommand(JOIN_SCRIPT, [dir, key, ext, String(count)]);
+}
+
+export function mkdirCommand(dir, platform = null) {
+  if (shellFor(platform) === "powershell") return psCommand(psMkdirScript(dir));
+  return shCommand(MKDIR_SCRIPT, [dir]);
+}
+
+export function removeCommand(dir, names, platform = null) {
+  if (!names || !names.length) return null;
+  if (shellFor(platform) === "powershell") return psCommand(psRemoveScript(dir, names));
+  return shCommand(RM_SCRIPT, [dir, ...names]);
+}
+
+// ----- Base64 and bytes in plain JS: btoa to encode (proven in the live
+// ----- app), atob or a pure decoder to read, never a byte-wrapper type.
+
+const B64_CHUNK = 10922 * 3;   // whole 3-byte groups: the padding never lands mid-join
+
+export function encodeBase64(bytes) {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += B64_CHUNK) {
+    const chars = new Array(Math.min(B64_CHUNK, bytes.length - i));
+    for (let j = 0; j < chars.length; j++) chars[j] = String.fromCharCode(bytes[i + j]);
+    out += btoa(chars.join(""));
+  }
+  return out;
+}
+
+// UTF-16LE bytes of a string — what -EncodedCommand expects.
+export function utf16le(text) {
+  const out = new Uint8Array(text.length * 2);
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    out[2 * i] = c & 255;
+    out[2 * i + 1] = c >>> 8;
+  }
+  return out;
+}
+
+export function psEncodeScript(script) {
+  return encodeBase64(utf16le(script));
+}
+
+const B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const B64_VALUES = (() => {
+  const table = {};
+  for (let i = 0; i < B64_ALPHABET.length; i++) table[B64_ALPHABET[i]] = i;
+  return table;
+})();
+
+// The decoder that asks nothing of the host: no atob needed. Whitespace is
+// ignored; a padding character ends the read; anything else is an error.
+export function decodeBase64Pure(text) {
+  const raw = String(text);
+  const out = [];
+  let acc = 0, bits = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === "=") break;
+    if (/\s/.test(ch)) continue;
+    const value = B64_VALUES[ch];
+    if (value === undefined) throw new Error("not base64");
+    acc = (acc << 6) | value;
+    bits += 6;
+    if (bits >= 8) { bits -= 8; out.push((acc >>> bits) & 255); }
+  }
+  return new Uint8Array(out);
+}
+
+// atob when the runtime proves it, the pure decoder when it does not.
+export function fromBase64(text) {
+  const clean = String(text).replace(/[^A-Za-z0-9+/=]/g, "");
+  if (typeof atob === "function") {
+    const bin = atob(clean);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  return decodeBase64Pure(clean);
+}
+
+export function concatBytes(list) {
+  const out = new Uint8Array(list.reduce((n, b) => n + b.length, 0));
+  let at = 0;
+  for (const part of list) { out.set(part, at); at += part.length; }
+  return out;
+}
+
+// ----- Pure helpers over names, plans and listings.
 
 export function basenameOf(file) {
   return file.split(/[\\/]/).filter(Boolean).pop() || file;
@@ -174,10 +475,22 @@ export function sourceColors(t) {
   };
 }
 
-// The cache key: machine, path, mtime and size, joined with NUL so no field
-// can bleed into the next. 32 hex characters keep cache file names short.
+// FNV-1a 32-bit over the joined fields — no hash module exists in the mod
+// runtime, so the key is arithmetic. Returns the 8 hex characters, padded.
+export function fnv1a(text) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
+// The cache key: machine, path, mtime and size joined with NUL so no field
+// can bleed into the next, hashed with FNV-1a, plus the size in hex — a cache
+// file name reads <hash>-<sizehex>.<ext>.
 export function cacheKey({ on = null, path, mtime, size }) {
-  return createHash("sha256").update([on ?? "", path, mtime, size].join("\0")).digest("hex").slice(0, 32);
+  return `${fnv1a([on ?? "", path, mtime, size].join("\0"))}-${Number(size).toString(16)}`;
 }
 
 // The chunk reads for a whole file: [start, count) slices of CHUNK bytes.
@@ -187,23 +500,40 @@ export function chunkPlan(size, chunk = CHUNK) {
   return out;
 }
 
-// The first 128 KiB of a cached picture: every header the size parser reads
-// sits there (a JPEG's SOFn can sit behind a large EXIF block, which is why the
-// caller falls back to a whole read when this slice does not parse). Without
-// this, measuring a cached 40 MB picture would pull it into memory on every
-// open, cache hit or not.
-export const HEAD_BYTES = 128 * 1024;
-
-async function headBytes(path) {
-  const handle = await open(path, "r");
-  try {
-    const buffer = Buffer.alloc(HEAD_BYTES);
-    const { bytesRead } = await handle.read(buffer, 0, HEAD_BYTES, 0);
-    return buffer.subarray(0, bytesRead);
-  } finally {
-    await handle.close();
-  }
+// The base64 parts for one write: [start, count) slices of PART_CHARS chars.
+export function partPlan(length, part = PART_CHARS) {
+  const out = [];
+  for (let start = 0; start < length; start += part) out.push({ start, count: Math.min(part, length - start) });
+  return out;
 }
+
+// Zero-padded so a lexical sort keeps the order.
+export function partName(base, index) {
+  return `${base}.${String(index).padStart(3, "0")}.b64`;
+}
+
+// The cache listing as data: name, tab, size, tab, epoch mtime per line;
+// malformed lines are skipped, pruning is best-effort.
+export function parseListing(text) {
+  const entries = [];
+  for (const line of String(text ?? "").split("\n")) {
+    const parts = line.split("\t");
+    if (parts.length !== 3) continue;
+    const name = parts[0];
+    const size = Number(parts[1]);
+    const time = Number(parts[2]);
+    if (!name || !Number.isFinite(size) || !Number.isFinite(time)) continue;
+    entries.push({ name, size, time });
+  }
+  return entries;
+}
+
+// The first 128 KiB of a cached picture: every header the size parser reads
+// sits there (a JPEG's SOFn can sit behind a large EXIF block, which is why
+// the caller falls back to a whole read when this slice does not parse).
+// Without this, measuring a cached 40 MB picture would pull it into memory on
+// every open, cache hit or not.
+export const HEAD_BYTES = 128 * 1024;
 
 // Bytes for the footer and the Loading… note.
 export function formatBytes(n) {
@@ -218,7 +548,7 @@ export function formatBytes(n) {
 
 // The body's failure sentence; every case names its cause, never a bare
 // "failed". `detail` carries what the case adds (the size, the chunk number,
-// the sh stderr).
+// the shell's stderr).
 export function fetchFailureMessage({ reason, file = "", on = null, detail = null }) {
   const where = on ? ` on ${on}` : "";
   switch (reason) {
@@ -226,9 +556,13 @@ export function fetchFailureMessage({ reason, file = "", on = null, detail = nul
     case "too-large": return `${file}${where} is ${detail}, past the ${formatBytes(FILE_LIMIT)} a preview fetches, so it is not shown`;
     case "too-long": return `${file}${where} is ${detail}, past the ${formatBytes(TEXT_LIMIT)} of text one read brings, so it is not shown`;
     case "binary": return `${file}${where} holds NUL bytes — it is binary, not text, so it is not shown`;
-    case "no-sh": return `The machine ${on ?? "the remote"} could not run the read script — it may have no sh or be unreachable, so the preview is not shown`;
+    case "no-sh": return on
+      ? `The machine ${on} could not run the read script — it may have no sh or be unreachable, so the preview is not shown`
+      : `The read script could not be run on this computer — the shell it needs is missing or refused, so the preview is not shown`;
     case "unreadable": return `${file}${where} could not be read${detail ? ` (${detail})` : ""}, so it is not shown`;
     case "chunk-failed": return `Reading ${file}${where} failed at chunk ${detail}, so the preview is not shown`;
+    case "cache-write": return `A copy of ${file}${where} for the cache could not be written${detail ? ` (${detail})` : ""}, so the preview is not shown`;
+    case "cache-decode": return `The copy of ${file}${where} could not be put together from its parts${detail ? ` (${detail})` : ""}, so the preview is not shown`;
     case "unknown-format": return `The natural size of ${file} could not be read from its header, and drawing it would stretch it, so it is not shown`;
     default: return `${file}${where} could not be previewed${detail ? ` — ${detail}` : ""}`;
   }
@@ -261,15 +595,26 @@ export function svgSize(text) {
   return null;
 }
 
+// The parsers read Uint8Array views (the decode hands them over that way);
+// the little accessors stand in for a byte wrapper's typed reads.
+const latin1At = (bytes, from, to) => {
+  let s = "";
+  for (let i = from; i < to; i++) s += String.fromCharCode(bytes[i]);
+  return s;
+};
+const u32be = (b, o) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
+const u16le = (b, o) => b[o] | (b[o + 1] << 8);
+const u32le = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+
 function pngSize(bytes) {
   if (bytes.length < 24) return null;
-  if (bytes.toString("latin1", 12, 16) !== "IHDR") return null;
-  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+  if (latin1At(bytes, 12, 16) !== "IHDR") return null;
+  return { width: u32be(bytes, 16), height: u32be(bytes, 20) };
 }
 
 function gifSize(bytes) {
   if (bytes.length < 10) return null;
-  return { width: bytes.readUInt16LE(6), height: bytes.readUInt16LE(8) };
+  return { width: u16le(bytes, 6), height: u16le(bytes, 8) };
 }
 
 // The first SOFn marker (SOF0–SOF15, minus the non-frame ones) carries the
@@ -296,20 +641,20 @@ function jpegSize(bytes) {
 // the keyframe header, VP8L (lossless) packs both as 14-bit fields after the
 // 0x2F magic byte, VP8X (extended) carries the canvas minus one as LE 24-bit.
 function webpSize(bytes) {
-  if (bytes.length < 20 || bytes.toString("latin1", 0, 4) !== "RIFF" || bytes.toString("latin1", 8, 12) !== "WEBP") return null;
+  if (bytes.length < 20 || latin1At(bytes, 0, 4) !== "RIFF" || latin1At(bytes, 8, 12) !== "WEBP") return null;
   let pos = 12;
   while (pos + 8 <= bytes.length) {
-    const fourcc = bytes.toString("latin1", pos, pos + 4);
-    const size = bytes.readUInt32LE(pos + 4);
+    const fourcc = latin1At(bytes, pos, pos + 4);
+    const size = u32le(bytes, pos + 4);
     const data = pos + 8;
     if (fourcc === "VP8 ") {
       if (size < 10 || data + 10 > bytes.length) return null;
-      return { width: bytes.readUInt16LE(data + 6) & 0x3fff, height: bytes.readUInt16LE(data + 8) & 0x3fff };
+      return { width: u16le(bytes, data + 6) & 0x3fff, height: u16le(bytes, data + 8) & 0x3fff };
     }
     if (fourcc === "VP8L") {
       if (size < 5 || data + 5 > bytes.length || bytes[data] !== 0x2f) return null;
-      const bits = bytes.readUInt32LE(data + 1);
-      return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+      const bits = u32le(bytes, data + 1);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
     }
     if (fourcc === "VP8X") {
       if (size < 10 || data + 10 > bytes.length) return null;
@@ -328,9 +673,9 @@ function webpSize(bytes) {
 export function imageSize({ bytes = null, text = null, ext = "" }) {
   try {
     if (ext === "svg" && typeof text === "string") return svgSize(text);
-    if (!Buffer.isBuffer(bytes) || bytes.length < 8) return null;
-    if (bytes[0] === 0x89 && bytes.toString("latin1", 1, 4) === "PNG") return pngSize(bytes);
-    if (bytes.toString("latin1", 0, 4) === "GIF8") return gifSize(bytes);
+    if (!bytes || bytes.length < 8) return null;
+    if (bytes[0] === 0x89 && latin1At(bytes, 1, 4) === "PNG") return pngSize(bytes);
+    if (latin1At(bytes, 0, 4) === "GIF8") return gifSize(bytes);
     if (bytes[0] === 0xff && bytes[1] === 0xd8) return jpegSize(bytes);
     return webpSize(bytes);
   } catch {
@@ -346,7 +691,8 @@ export function fitScale(width, height, boxW = BOX_W, boxH = BOX_H) {
 }
 
 // The cache prune: oldest first, until the file count and the total bytes
-// both fit the limits. Returns the names to delete, in drop order.
+// both fit the limits. Returns the names to delete, in drop order. The
+// listing arrives as data from the local shell.
 export function prunePlan(entries, limits) {
   const list = [...entries].sort((a, b) => a.time - b.time);
   const drop = [];
@@ -405,6 +751,24 @@ export function editorProps(raw, depth = 4) {
 function hostProps(fallback) {
   try { return props?.() ?? fallback; } catch { return fallback; }
 }
+
+// The app's own platform, read defensively: a host without a window (or the
+// test environment) reads as null, which shellFor maps to sh.
+function currentPlatform() {
+  try {
+    const w = typeof window === "function" ? window() : null;
+    return w && typeof w.platform === "string" ? w.platform : null;
+  } catch { return null; }
+}
+
+function readError(kind, message) {
+  const error = new Error(message);
+  error.kind = kind;
+  return error;
+}
+
+// The cache folder is made once per session; later writes skip the call.
+let cacheDirReady = false;
 
 export default class PreviewGreen extends View {
   init(_props, cx) {
@@ -477,40 +841,69 @@ export default class PreviewGreen extends View {
     notify({ title: "Preview", body: this.reason, level: "error" });
   }
 
+  // One exec call, with the machine carried only when there is one: a null
+  // `on` runs on the app's own computer through its own shell.
+  runCommand(command, on) {
+    return exec(command.program, command.argv, on ? { on } : undefined);
+  }
+
+  // Size and epoch mtime, through the shell chosen for this path.
+  async statPath(path, on, platform) {
+    let r;
+    try {
+      r = await this.runCommand(statCommand(path, on, platform), on);
+    } catch {
+      throw readError("no-shell", "the shell did not run");
+    }
+    if (r.code === 44) throw readError("missing", "the file is not there");
+    if (r.code !== 0) throw readError("unreadable", r.stderr.trim() || `the stat script exited ${r.code}`);
+    const parts = r.stdout.trim().split(/\s+/);
+    const size = Number(parts[0]);
+    const mtime = Number(parts[1]);
+    if (!Number.isFinite(size) || !Number.isFinite(mtime)) {
+      throw readError("unreadable", "its size could not be stated");
+    }
+    return { size, mtime };
+  }
+
+  // One base64 range read, decoded in JS — never a byte wrapper.
+  async readBytes(path, start, count, on, platform) {
+    const r = await this.runCommand(fetchCommand(path, start, count, on, platform), on);
+    if (r.code === 44) throw readError("missing", "the file is not there");
+    if (r.code !== 0) throw readError("failed", r.stderr.trim() || `the read script exited ${r.code}`);
+    return fromBase64(r.stdout);
+  }
+
+  // Whole bytes of a known-size file, CHUNK pieces at a time.
+  async readWhole(path, size, on, platform) {
+    const parts = [];
+    for (const { start, count } of chunkPlan(size)) {
+      parts.push(await this.readBytes(path, start, count, on, platform));
+    }
+    return concatBytes(parts);
+  }
+
   async load(token, cx) {
     const file = this.file, on = this.target;
     const ext = extOf(file);
+    const platform = currentPlatform();
 
     // Size and mtime first: the cache key needs both and the 50 MB cap needs
-    // the size before a single byte is fetched.
-    let size = 0, mtime = 0;
-    if (on) {
-      let r;
-      try {
-        r = await exec("sh", ["-c", STAT_SCRIPT, "preview-green", file], { on });
-      } catch {
-        if (token !== this.seq) return;
-        this.fail("no-sh", null); cx.notify(); return;
-      }
+    // the size before a single byte is fetched. Remote and local alike go
+    // through the shell; only the program differs.
+    let info;
+    try {
+      info = await this.statPath(file, on, platform);
+    } catch (error) {
       if (token !== this.seq) return;
-      if (r.code === 44) { this.fail("missing", null); cx.notify(); return; }
-      if (r.code !== 0) { this.fail("unreadable", r.stderr.trim() || `sh exited ${r.code}`); cx.notify(); return; }
-      const parts = r.stdout.trim().split(/\s+/);
-      size = Number(parts[0]); mtime = Number(parts[1]);
-      if (!Number.isFinite(size) || !Number.isFinite(mtime)) {
-        this.fail("unreadable", "its size could not be stated"); cx.notify(); return;
-      }
-    } else {
-      let info;
-      try {
-        info = await stat(file);
-      } catch (error) {
-        if (token !== this.seq) return;
-        this.fail(error?.code === "ENOENT" ? "missing" : "unreadable", error?.code ?? null); cx.notify(); return;
-      }
-      if (token !== this.seq) return;
-      size = info.size; mtime = info.mtimeMs;
+      if (error?.kind === "no-shell") this.fail("no-sh", null);
+      else if (error?.kind === "missing") this.fail("missing", null);
+      else this.fail("unreadable", error?.message ?? null);
+      cx.notify(); return;
     }
+    if (token !== this.seq) return;
+    const size = info.size, mtime = info.mtime;
+
     // The caps, per kind: an html document refuses past readTextFile's own
     // 1 MiB of text, a picture or svg past the 50 MB fetch cap, and a file
     // the mod does not preview takes no cap at all — nothing is fetched.
@@ -547,7 +940,8 @@ export default class PreviewGreen extends View {
       cx.notify(); return;
     }
 
-    // SVG is text: one readTextFile with the machine carried in, cached as-is.
+    // SVG is text: one readTextFile with the machine carried in, cached as-is
+    // through writeTextFile (best-effort — the text in hand still renders).
     if (this.kind === "svg") {
       let text;
       try {
@@ -561,27 +955,37 @@ export default class PreviewGreen extends View {
       const dims = imageSize({ text, ext: "svg" });
       if (!dims) { this.fail("unknown-format", null); cx.notify(); return; }
       const key = cacheKey({ on, path: file, mtime, size });
-      await this.cacheWrite(`${key}.svg`, Buffer.from(text, "utf8"));
+      const rel = `data/preview-green/${key}.svg`;
+      const cacheDir = `${appHome()}/data/preview-green`;
+      try {
+        await this.ensureCacheDir(cacheDir, platform);
+        await writeTextFile(`${appHome()}/${rel}`, text, null);
+        await this.prune(cacheDir, platform);
+      } catch { /* the copy in memory still renders this tab */ }
       if (token !== this.seq) return;
-      this.rel = `data/preview-green/${key}.svg`;
+      this.rel = rel;
       this.text = text;
       this.dims = dims; this.state = "ready";
       cx.notify(); return;
     }
 
-    // Everything else the mod draws is binary: cache hit draws with no byte fetched, a miss
-    // fetches CHUNK-sized base64 pieces and writes the whole bytes once.
+    // Everything else the mod draws is binary: a cache hit is measured from
+    // the local copy — the head slice first through the local range script,
+    // the whole file only when its header does not parse — and drawn with no
+    // byte fetched; a miss fetches CHUNK-sized base64 pieces on the source
+    // machine and writes the whole bytes once.
     const key = cacheKey({ on, path: file, mtime, size });
     const rel = `data/preview-green/${key}.${ext || "bin"}`;
+    const cacheDir = `${appHome()}/data/preview-green`;
+    const abs = `${appHome()}/${rel}`;
     let dims = null;
-    const cached = `${appHome()}/${rel}`;
     try {
-      if ((await stat(cached)).isFile()) {
-        // The head slice first — cheap — and the whole file only when its
-        // header does not parse, so an unchanged picture is never re-fetched.
-        dims = imageSize({ bytes: await headBytes(cached), ext }) ?? imageSize({ bytes: await readFile(cached), ext });
+      const head = await this.readBytes(abs, 0, Math.min(HEAD_BYTES, size), null, platform);
+      dims = head.length ? imageSize({ bytes: head, ext }) : null;
+      if (head.length && !dims) {
+        dims = imageSize({ bytes: await this.readWhole(abs, size, null, platform), ext });
       }
-    } catch { /* no cached copy: fetch below */ }
+    } catch { /* no cached copy to measure: fetch below */ }
     if (token !== this.seq) return;
     if (!dims) {
       const chunks = chunkPlan(size);
@@ -592,27 +996,27 @@ export default class PreviewGreen extends View {
         const { start, count } = chunks[i];
         this.chunkDone = i;
         cx.notify();
-        let r;
+        let bytes;
         try {
-          r = await exec("sh", ["-c", FETCH_SCRIPT, "preview-green", file, String(start), String(count)], { on });
-        } catch {
-          this.fail("no-sh", null); cx.notify(); return;
-        }
-        if (token !== this.seq) return;
-        if (r.code === 44) { this.fail("missing", null); cx.notify(); return; }
-        if (r.code !== 0) {
-          this.fail("chunk-failed", `${i + 1} of ${chunks.length}${r.stderr.trim() ? ` — ${r.stderr.trim()}` : ""}`);
+          bytes = await this.readBytes(file, start, count, on, platform);
+        } catch (error) {
+          if (token !== this.seq) return;
+          if (error?.kind === "missing") { this.fail("missing", null); cx.notify(); return; }
+          if (!error?.kind) { this.fail("no-sh", null); cx.notify(); return; }
+          this.fail("chunk-failed", `${i + 1} of ${chunks.length}${error.message ? ` — ${error.message}` : ""}`);
           cx.notify(); return;
         }
-        const part = Buffer.from(r.stdout, "base64");
-        parts.push(part);
-        this.loaded = Math.min(size, start + part.length);
+        parts.push(bytes);
+        this.loaded = Math.min(size, start + bytes.length);
         cx.notify();
       }
-      const bytes = Buffer.concat(parts);
+      const bytes = concatBytes(parts);
       dims = imageSize({ bytes, ext });
       if (!dims) { this.fail("unknown-format", null); cx.notify(); return; }
-      await this.cacheWrite(rel, bytes);
+      const write = await this.cacheWritePicture(cacheDir, key, ext, bytes, platform);
+      if (token !== this.seq) return;
+      if (write) { this.fail(write.reason, write.detail ?? null); cx.notify(); return; }
+      await this.prune(cacheDir, platform);
       if (token !== this.seq) return;
       this.loaded = size;
     }
@@ -620,31 +1024,76 @@ export default class PreviewGreen extends View {
     cx.notify();
   }
 
-  // The cache write lands in data/preview-green/ and then prunes it; both are
-  // best-effort — a failed cache write must not blank the picture already in
-  // memory, so failures here are swallowed after the fact.
-  async cacheWrite(rel, data) {
+  // The cache folder exists before the first write touches it; one shell call
+  // per session, best-effort — a failure surfaces at the part writes.
+  async ensureCacheDir(cacheDir, platform) {
+    if (cacheDirReady) return;
+    cacheDirReady = true;
     try {
-      const dir = `${appHome()}/data/preview-green`;
-      await mkdir(dir, { recursive: true });
-      await writeFile(`${appHome()}/${rel}`, data);
-      await this.prune(dir);
-    } catch { /* the copy in memory still renders this tab */ }
+      await this.runCommand(mkdirCommand(cacheDir, platform), null);
+    } catch { /* the part writes report the failure */ }
   }
 
-  async prune(dir) {
+  // The base64 parts, each one writeTextFile call of at most 1,000,000
+  // characters. A stale part from an earlier failed attempt must not sink the
+  // copy: after a failed write the parts are cleaned and the round is tried
+  // once more before the body gets its sentence.
+  async writeParts(cacheDir, base, b64, plan) {
+    for (let i = 0; i < plan.length; i++) {
+      const name = partName(base, i);
+      await writeTextFile(`${cacheDir}/${name}`, b64.slice(plan[i].start, plan[i].start + plan[i].count), null);
+    }
+  }
+
+  // The picture's cache write: base64 parts through writeTextFile, then ONE
+  // local shell call that joins, decodes and renames. Returns the failure
+  // reason for the body (with its detail), or null on success. The parts are
+  // cleaned best-effort on every failure path.
+  async cacheWritePicture(cacheDir, base, ext, bytes, platform) {
+    await this.ensureCacheDir(cacheDir, platform);
+    const b64 = encodeBase64(bytes);
+    const plan = partPlan(b64.length);
     try {
-      const names = await readdir(dir);
-      const entries = [];
-      for (const name of names) {
-        try {
-          const info = await stat(`${dir}/${name}`);
-          if (info.isFile()) entries.push({ name, size: info.size, time: info.mtimeMs });
-        } catch { /* vanished between readdir and stat */ }
+      await this.writeParts(cacheDir, base, b64, plan);
+    } catch {
+      await this.cleanParts(cacheDir, base, plan.length, platform);
+      try {
+        await this.writeParts(cacheDir, base, b64, plan);
+      } catch {
+        return { reason: "cache-write" };
       }
-      for (const name of prunePlan(entries, { maxFiles: PRUNE_FILES, maxBytes: PRUNE_BYTES })) {
-        try { await unlink(`${dir}/${name}`); } catch { /* another tab pruned it first */ }
-      }
+    }
+    let r;
+    try {
+      r = await this.runCommand(joinCommand(cacheDir, base, ext, plan.length, platform), null);
+    } catch {
+      await this.cleanParts(cacheDir, base, plan.length, platform);
+      return { reason: "cache-decode", detail: "the local shell did not run" };
+    }
+    if (r.code !== 0) {
+      await this.cleanParts(cacheDir, base, plan.length, platform);
+      return { reason: "cache-decode", detail: r.stderr.trim() || `the join script exited ${r.code}` };
+    }
+    return null;
+  }
+
+  async cleanParts(cacheDir, base, count, platform) {
+    const names = [];
+    for (let i = 0; i < count; i++) names.push(partName(base, i));
+    try {
+      await this.runCommand(removeCommand(cacheDir, names, platform), null);
+    } catch { /* parts are cleaned best-effort */ }
+  }
+
+  // The cache prune, through the local shell: one listing call, the pure plan
+  // over it, one removal call for whatever drops. Best-effort throughout.
+  async prune(cacheDir, platform) {
+    try {
+      const r = await this.runCommand(listCommand(cacheDir, platform), null);
+      if (r.code !== 0) return;
+      const names = prunePlan(parseListing(r.stdout), { maxFiles: PRUNE_FILES, maxBytes: PRUNE_BYTES });
+      if (!names.length) return;
+      await this.runCommand(removeCommand(cacheDir, names, platform), null);
     } catch { /* pruning is best-effort */ }
   }
 
