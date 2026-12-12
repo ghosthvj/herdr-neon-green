@@ -1,0 +1,87 @@
+# preview-green: remote images and HTML in the Files panel
+
+A self-made Herdr mod that opens an image or an HTML file from a Files row in its own
+tab, reading it from the machine the space lives on. Nothing is replaced: `better-files`
+gains a **Ver** entry that launches it. Sibling of `editor-green`, which already owns the
+remote text path this mod reuses.
+
+## Specs
+
+S1 — Remote is the requirement, not an option: *"solo necesito poder ver HTML renderizado
+y imagenes, pero SIEMPRE en maquinas remotas"*. Rule: every read of the file runs with
+`exec(cmd, argv, { on })` / `readTextFile(path, { on })` on the space's machine, and the
+bytes land in the app home; rendering is always local. Observable: opening a file with
+`on` set draws it; there is no code path that requires the file to be on the app's own
+computer.
+
+S2 — The entry point is a **Ver** entry, not click interception: *"1- la entrada "Ver" me
+parece bien."*. Rule: the entry lives in `better-files`' row right-click menu and in its
+viewer bar, next to the existing Edit, and it launches `tab.new` with
+`{ mod: "preview-green", props: { file, on } }`. Observable: the patched `better-files`
+gains both entries and the click behaviour of the row is unchanged.
+
+S3 — What opens is a tab, like a text file opens: *"que al seleccionarlos en files se
+abran como los ficheros de texto"*. Rule: the mod is a tab mod (`mod.json` with
+`place: none`, title `Preview`), named after the file. Observable: `herdr-app check` on
+the folder passes and the tab is titled with the file's base name.
+
+S4 — SVG is an image, with its source one click away: *"3- como lo propones"* (accepted
+proposal: SVG drawn as an image plus a **Ver código** button). Rule: `.svg` opens in
+image mode; the bar carries a **Ver código** button that switches to the source view.
+Observable: an `.svg` file renders as a picture and the button shows its markup.
+
+S5 — HTML has two modes and neither needs anything installed: *"vamos con T1+T2+T4"*
+(the approved first delivery; page mode is T3 and stays last). Rule: **Estructura**
+draws the document with Herdr's own `TextView.html` and **Fuente** shows the markup with
+syntax colors. Observable: both modes render with no external program, and a file over
+the read limit reports why instead of rendering.
+
+S6 — Every mode reads from the right machine: *"SIEMPRE en maquinas remotas"*. Rule: the
+machine comes from `props().on`, then the space this tab belongs to, then this computer
+(`preferredOn()`, the same ladder `editor-green` uses). Observable: the bar names the
+machine and the read carries it.
+
+S7 — A picture is fetched once per change, not per paint: Rule: the cache key is
+`sha256(machine, path, mtime, size)`, the file lands in `data/preview-green/`, and an
+unchanged file is drawn from cache without touching the network. Observable: a second
+open of the same file issues no byte read; a changed mtime fetches again.
+
+S8 — Big and broken files degrade with a reason, never with an empty panel: Rule: reads
+are capped (2 MB per chunk, 50 MB per file) and every failure names its cause in the
+body. Observable: an over-cap file, a missing file, a machine without `sh`, and a failed
+chunk each show their own sentence.
+
+## Tasks
+
+| ID | Specs | Route | Commit |
+|---|---|---|---|
+| T1 Image mode: remote fetch, cache, fit-to-tab picture | S1 S3 S6 S7 S8 | inline | |
+| T2 HTML Estructura + Fuente, SVG source toggle | S4 S5 | inline | |
+| T4 `better-files` **Ver** entry (row menu + viewer bar) | S2 | inline | |
+| T3 HTML Página (headless browser on the remote) — deferred by L4 | S1 S5 | inline | |
+| T5 Docs (README, guía técnica) and verification | all | inline | |
+
+## Log
+
+L1 — "puedes investigar en github si hay algun proyecto que nos permita visualizar imagenes (*.jpg, *.png, *.svg, etc) y archivos html, que al seleccionarlos en files se abran como los ficheros de texto!!"
+
+L2 — "investiga bien shiro-el/herdr-workbench y mira como podemos integrarlo y cuanto nos costaría en lo que ya tenemos implementado"
+
+L3 — "creo que lo mejor será la opcion C, pero es lo que dices, solo necesito poder ver HTML renderizado y imagenes, pero SIEMPRE en maquinas remotas, que propones?"
+
+L4 — "1- la entrada \"Ver\" me parece bien. 2- ok, vamos con T1+T2+T4 y dejamso T3 para el final 3- como lo propones Adelante"
+
+Evidence — `better-files` (munza) already draws images for **local** files only:
+`files/model.js:41` `IMAGES`, `views/viewer.js:498` `image()`, and
+`imageView()` refuses remote with "Images on another machine can't be shown here."
+HTML there is highlighted code only (`syntax.js:70,102`). Its picture cache is
+`mods/better-files/.cache` (`views/viewer.js:38`) and copies are made by a
+platform shell (`pickCopyImage(…, window()?.platform, …)`).
+
+Evidence — the transport exists and is proven in the ecosystem:
+`files-preview/fetch.js:1-16` (Node `crypto` + `fs/promises` in a mod, `hc exec`
+stdout capped at 8 MiB, ~2 MB chunks, `image()` takes an app-home-relative path,
+cache under `data/` because a write under `mods/` reloads the mod).
+
+Decision (L4) — no webview: Herdr issue #1082 is open; T2 uses `TextView.html`
+(structure, no CSS), T3 defers CSS fidelity to a headless browser on the remote.
