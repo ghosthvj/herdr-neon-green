@@ -77,7 +77,7 @@ Estructura saying why Página is not offered.
 | T1 Image mode: remote fetch, cache, fit-to-tab picture | S1 S3 S6 S7 S8 | inline | 5264b6d |
 | T2 HTML Estructura + Fuente, SVG source toggle | S4 S5 | inline | 90f7ddf |
 | T4 `better-files` **Ver** entry (row menu + viewer bar) | S2 | inline | dff0fbb |
-| T3 HTML Página (headless browser on the remote) | S1 S5 S10 | inline | |
+| T3 HTML Página (headless browser on the remote) | S1 S5 S10 | inline | 24a5244 |
 | T5 Docs (README, guía técnica) and verification | all | inline | bb77354 |
 | T6 Transport without Node builtins: local shell writes, JS hash and base64 | S1 S7 S8 S9 | inline | |
 | T7 Docs correction for the T6 transport | all | inline | |
@@ -87,7 +87,9 @@ Slice record, one commit per work unit: T1 5264b6d (961 lines — the mod, its t
 this document together, because a mod is not reviewable apart from the tests that pin it);
 T2 90f7ddf (269 — HTML modes and the SVG toggle); T4 dff0fbb (375 — installer group, the
 regenerated bundle and the two Ver patches with their tests); T5 bb77354 (206 — README,
-guide and the task table). Feature total after T6: the transport rewrite (T6) lands as its own commit — it replaces
+guide and the task table); T3 24a5244 (872 — the Página render, its tests, this document's
+T3 hash and the regenerated installer bundle). T8 — the Página docs in README, the guide and
+this table — is the current working change; its hash is filled by the parent. Feature total after T6: the transport rewrite (T6) lands as its own commit — it replaces
 the Node-only helpers the live app rejected, and T7 corrects the two documents that still
 describe `sha256` and `Buffer`.
 

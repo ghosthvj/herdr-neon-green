@@ -9,6 +9,7 @@ Verde neón para [Herdr](https://github.com/herdrdev/herdr-app): el logo de **gh
 - **Herdr** instalado y abierto al menos una vez. La app crea sola los mods base (`agents`, `spaces`, `tabs`, `workspace-chrome`, `workspace-status`) en su directorio de configuración; de ahí salen los clones que pinta este repo.
 - **Python 3** para `setup-herdr-app.py` y `refresh-mod-clones.py`, y para el sondeo de CPU, memoria y disco de la barra de estado: corre **en la máquina del space** (la fuente viaja dentro del mod) y prueba `python3` primero y `python` después, recordando el que responde; la máquina remota necesita al menos uno de los dos.
 - Opcional: **GitHub CLI** con `gh auth login` para el panel de GitHub (los projects piden además el scope `read:project`).
+- Un navegador sin cabeza en la máquina donde viven los HTML —Chromium, Chrome, Edge o Brave—, **sólo para el modo Página** del visor (`preview-green`): sin uno, esos archivos abren igual, en **Estructura**.
 
 ## Instalar desde cero
 
@@ -250,7 +251,7 @@ Qué abre según la extensión, y los modos del selector de la barra:
 |---|---|---|
 | `png jpg jpeg gif webp` | Imagen | La imagen a su tamaño natural, escalada a la caja de la pestaña |
 | `svg` | Imagen / Ver código | La imagen, y el botón **Ver código** pasa a su markup con colores de sintaxis |
-| `html htm xhtml` | Estructura / Fuente | **Estructura** la dibuja con el render de texto enriquecido de Herdr —títulos, listas, tablas, links—, y **Fuente** muestra el markup con colores |
+| `html htm xhtml` | Estructura / Página / Fuente | **Estructura** la dibuja con el render de texto enriquecido de Herdr —títulos, listas, tablas, links—, **Página** la dibuja con el navegador de la máquina del archivo —CSS, JS y fuentes— y la muestra como imagen, y **Fuente** muestra el markup con colores |
 | cualquier otra | — | Una frase que nombra el archivo y manda a **Edit** en la misma fila |
 
 Toda lectura corre en la máquina donde vive el archivo —la `on` de los props, si no la del space de la
@@ -265,7 +266,7 @@ cuerpo muestra el progreso —bytes bajados y pedazo n de m—, y la barra manti
 (`Preview`, `Loading…`, `read-only`) junto al nombre de la máquina de la lectura.
 
 Lo bajado queda en la caché del home de Herdr, `data/preview-green/`, con clave
-`FNV-1a(máquina, ruta, mtime, tamaño)` y el tamaño en hex: un archivo sin cambios se dibuja desde la
+`FNV-1a(máquina, ruta, mtime, tamaño)` y el tamaño en hex — para un render de Página, también el modo y el viewport pliegan en el mismo hash—: un archivo sin cambios se dibuja desde la
 caché sin bajar un byte otra vez, y un `mtime` nuevo vuelve a bajarlo. El runtime de mods de Herdr no
 trae módulos de Node —no hay `fs` ni `crypto`—, así que los bytes se escriben con la API de texto de
 Herdr y el shell del equipo (PowerShell en Windows, `sh` en el resto), y el hash es propio. La caché se poda a **200 archivos / 500 MB**,
@@ -278,9 +279,7 @@ el `viewBox` del SVG— porque la API de mods no tiene `object_fit` y `image()` 
 recibe: medir es lo que evita deformar una foto de 3000×2000. Un tamaño que no se puede leer no se
 dibuja: mejor la frase que lo explica.
 
-Falta: el HTML se dibuja **sin CSS** — el modo **Estructura** usa el render propio de Herdr, que no
-pinta estilos, y una línea bajo la barra lo avisa. La página fiel queda para T3 —un navegador sin
-cabeza en la máquina remota, todavía no hecho—, y es la única pieza pendiente del mod. `bmp`, `ico`,
+El HTML tiene además el modo **Página**: un navegador sin cabeza, **en la máquina donde vive el archivo** —ahí están sus assets, nunca en el equipo donde corre la app—, dibuja la página con su CSS y la devuelve como imagen. Por defecto el HTML abre ahí cuando esa máquina tiene navegador, y en **Estructura** cuando no. El dibujo es la primera franja de **2000 px** de la página, a un viewport de 1200×2000; si la página sigue más abajo, se corta ahí y la franja bajo la barra lo dice. Sin servidor de por medio —el render va por `file://`, no levanta uno—, una página que pide datos con `fetch()` en runtime puede quedar vacía: para leerla queda Estructura. `bmp`, `ico`,
 `tiff` y PDF no entran: quedan en la frase de «no es imagen ni HTML» que manda a Edit. La máquina
 remota necesita `sh`; sin él, el cuerpo lo dice. Como con el editor, acá no hay host de Herdr: la
 conducta descrita la sostienen los tests de node del mod (`node --test mods/preview-green/`) y queda

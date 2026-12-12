@@ -439,7 +439,7 @@ El tipo de archivo lo decide la extensión, y cada uno abre en su modo:
 |---|---|---|
 | `png`, `jpg`, `jpeg`, `gif`, `webp` | Imagen | La imagen a su tamaño natural, escalada a la caja de la pestaña |
 | `svg` | Imagen / Ver código | La imagen, y el botón **Ver código** pasa a su markup con colores de sintaxis |
-| `html`, `htm`, `xhtml` | Estructura / Fuente | **Estructura** dibuja el documento con `TextView.html`; **Fuente** muestra el markup con colores |
+| `html`, `htm`, `xhtml` | Estructura / Página / Fuente | **Estructura** dibuja el documento con `TextView.html`; **Página** lo dibuja con el navegador de la máquina del archivo y lo muestra como imagen; **Fuente** muestra el markup con colores |
 | cualquier otra | ninguno | Una frase que nombra el archivo y manda a **Edit** en la misma fila |
 
 **Transporte remoto.** Remoto, los bytes viajan por `exec("sh", …, { on })` y el texto por
@@ -466,7 +466,10 @@ byte. La salida 44 es la de un archivo que no está, y el cuerpo lo dice. El SVG
 
 **La caché.** Vive en `<appHome>/data/preview-green/` y su clave es
 `FNV-1a(máquina, ruta, mtime, tamaño)` y el tamaño en hex, con los campos separados por NUL para que
-ninguno se mezcle con el siguiente. El hash es propio y no `sha256` porque el runtime no expone
+ninguno se mezcle con el siguiente; un render de **Página** pliega además el **modo y el viewport**
+en el mismo hash, porque una página no es la imagen del mismo path y dos viewports son dos imágenes
+distintas — así una página no se pisa con la imagen de la misma ruta, y una página cacheada se
+dibuja sin llamar al navegador. El hash es propio y no `sha256` porque el runtime no expone
 `crypto`: para una clave de caché alcanza, y la prueba fija que cada campo la cambie. Un archivo sin cambios se dibuja desde la caché sin bajar un byte;
 un `mtime` nuevo vuelve a bajarlo. Se poda a **200 archivos / 500 MB**, primero los más viejos. Vive
 en `data/` y no en `mods/` a propósito: una escritura bajo `mods/` recarga el mod.
@@ -476,28 +479,90 @@ en `data/` y no en `mods/` a propósito: una escritura bajo `mods/` recarga el m
 WebP en sus tres codecs (VP8/VP8L/VP8X), y para el SVG su `width`/`height` o su `viewBox` — y la
 imagen se escala a una caja nominal de 900×640 con **una sola escala para los dos ejes**, sin pasar de
 1:1: eso es lo que evita deformar una foto de 3000×2000. Un tamaño que no se puede leer no se dibuja:
-mejor la frase de `unknown-format` que una imagen estirada.
+mejor la frase de `unknown-format` que una imagen estirada. Una página de **Página** se ajusta
+distinto: por ancho, contra su propio alto — el viewport de 1200×2000 entra a **900×1500** — y no
+contra la caja de foto de 900×640, que la habría dejado a escala 0,32, ilegible; lo que sobra del
+dibujo se ve scrolleando.
 
-**Los dos modos del HTML.** **Estructura** usa el `TextView.html` de Herdr — el render de texto
+**Los modos del HTML.** **Estructura** usa el `TextView.html` de Herdr — el render de texto
 enriquecido: títulos, listas, tablas, links — dentro de una zona de scroll, con una línea que avisa
-que el CSS no se dibuja; **Fuente** muestra el mismo texto con colores de sintaxis en un `EditorState`
+que el CSS no se dibuja y adónde está la página fiel — un clic a **Página** cuando esa máquina tiene
+navegador, y la razón por la que no se ofrece cuando no; **Fuente** muestra el mismo texto con colores de sintaxis en un `EditorState`
 con `readonly: true` — rechaza ediciones; selección y copia siguen — y sin ningún camino de guardado
 en el mod. El editor read-only es deliberado y es la respuesta a "por qué un editor para ver": es la
 única API del kit que pinta código con los colores del tema — `TextView` pinta a mano sólo rangos de
 Markdown —, y `readonly` es lo que lo vuelve visor. El SVG comparte esa misma vista de código con su
 botón **Ver código**.
 
+**El modo Página.** Un HTML puede abrir directo en **Página**: un navegador sin cabeza, **en la
+máquina donde vive el archivo** — nunca en el equipo donde corre la app, que no ve sus assets y no
+debe lanzar navegadores —, dibuja el documento con su CSS, su JS y sus fuentes a un viewport de
+**1200×2000** y deja un PNG que vuelve por el mismo transporte en pedazos que una imagen. El
+navegador se busca **una vez por apertura**, con una llamada de `sh` y esta escalera: `$CHROME_PATH`
+—nombre o ruta completa— primero, y después el primero que `command -v` encuentre de `chromium`,
+`chromium-browser`, `google-chrome`, `google-chrome-stable`, `microsoft-edge` y `brave-browser`; si
+no hay ninguno, la salida es **45**. Esa respuesta decide el modo por defecto: **Página** cuando la
+máquina tiene navegador, **Estructura** cuando no — y siempre Estructura para un archivo en el
+propio equipo de la app, al que nunca se le pregunta por navegadores.
+
+El render corre en esa misma máquina con este script, que viaja como constante dentro del mod:
+
+```sh
+d=$1; out=$2; page=$3; w=$4; h=$5; url=$6
+[ -e "$page" ] || exit 44
+b=
+for c in "$CHROME_PATH" chromium chromium-browser google-chrome google-chrome-stable microsoft-edge brave-browser; do
+  [ -n "$c" ] || continue
+  b=$(command -v "$c" 2>/dev/null) || continue
+  [ -n "$b" ] && break
+done
+[ -n "$b" ] || exit 45
+prof=$(mktemp -d "$d/pgprof.XXXXXX") || exit 73
+rm -f "$out"
+set -- "$b" --headless=new --disable-gpu --hide-scrollbars --no-first-run \
+  --no-default-browser-check --allow-file-access-from-files \
+  --user-data-dir="$prof" --virtual-time-budget=5000 \
+  --window-size="$w,$h" --screenshot="$out" "$url"
+if command -v timeout >/dev/null 2>&1; then
+  timeout 60 "$@"
+else
+  "$@"
+fi
+status=$?
+rm -rf "$prof"
+[ -s "$out" ] && exit 0
+rm -f "$out"
+[ "$status" = 124 ] && exit 72
+exit 71
+```
+
+La escalera se re-chequea acá en vez de confiar en la respuesta de hace un momento. El perfil es
+fresco — `mktemp -d` bajo `/tmp`, nunca el del usuario — y se borra **en la misma llamada** en todos
+los caminos. La URL `file://` llega ya percent-encodeada desde el mod — `encodeURI` en JS, con `#` y
+`?` escapados a mano —, porque el shell nunca arma la URL: un camino con espacios, acentos, `#` o
+`?` sobrevive. Y `--allow-file-access-from-files` es lo que deja leer los assets locales sin
+servidor ni puerto — no hay ningún `python3 -m http.server` de por medio.
+
+Cada salida tiene su frase en el cuerpo, y la frase ofrece **Estructura** como lectura alternativa:
+**44** archivo ausente, **45** sin navegador — el caso en que Página ni se ofrece —, **71** el
+navegador corrió y no produjo imagen, **72** el render pasó el `timeout` de 60 s, **73** no se pudo
+crear el perfil temporal. Un render fallido no deja PNG atrás.
+
 **Límites y fallos.** 2 MB por pedazo, **50 MB por archivo** de imagen — rechazado antes de bajar un
 byte, con su tamaño nombrado — y **1 MiB de texto** para un HTML (el tope propio de `readTextFile`).
 Cada fallo nombra su causa en el cuerpo, nunca un panel vacío: el archivo no está (exit 44), la
 máquina no pudo correr el script — sin `sh` o inalcanzable —, un pedazo falló, el header no se
-entendió, el archivo pasó el tope, o el texto trae bytes NUL y es binario.
+entendió, el archivo pasó el tope, o el texto trae bytes NUL y es binario. Página suma los suyos: la imagen es
+**la primera franja de 2000 px** de la página — una más alta sigue debajo de la imagen, y la franja
+bajo la barra lo dice —, una página que pide datos con `fetch()` en runtime puede dibujarse vacía
+porque no hay servidor, y en una máquina sin `timeout` el render corre sin tope de tiempo.
 
-**Qué no hace.** El HTML se dibuja **sin CSS**: la página fiel queda para T3 — un navegador sin cabeza
-en la máquina remota —, la única pieza pendiente del mod. `bmp`, `ico`, `tiff` y PDF quedan fuera,
-cubiertos por la frase de «no es imagen ni HTML» que manda a Edit. La máquina remota necesita `sh`.
-Como con el editor, acá no hay host de Herdr: la conducta la sostienen los tests de node del mod
-(`node --test mods/preview-green/`) y queda por verificar en la máquina del usuario.
+**Qué no hace.** `bmp`, `ico`, `tiff` y PDF quedan fuera, cubiertos por la frase de «no es imagen ni
+HTML» que manda a Edit. La máquina remota necesita `sh`. Página tampoco levanta servidor: por eso
+una página que pide datos en runtime puede dibujarse vacía — para leerla está Estructura. Como con
+el editor, acá no hay host de Herdr: la conducta la sostienen los tests de node del mod (`node
+--test mods/preview-green/`), que incluyen un caso con navegador real, y queda por verificar en la
+máquina del usuario.
 
 **Instalación.** Grupo de assets `preview` del bundle del instalador: los tres archivos del mod —
 `main.js`, `mod.json` e `index.js`— se copian tal cual al home, `--only preview` funciona en un home
