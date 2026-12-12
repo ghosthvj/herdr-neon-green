@@ -5,9 +5,9 @@ What this adds over `refresh-mod-clones.py`: that installer is deliberately offl
 and single-file, so it never fetches the third-party mods, never copies the Matrix
 background, and never touches the person's `keys.json`. Those are the steps a new
 machine still needs by hand. This script does only those, then hands over to the
-installer for everything else — the themes, the layout, the settings, the editor mod
-and the clones all still come from the installer's own bundle, so there is one source
-of truth for them.
+installer for everything else — the themes, the layout, the settings, the editor and
+preview mods and the clones all still come from the installer's own bundle, so there is
+one source of truth for them.
 
     python3 setup-herdr-app.py --home "/mnt/c/Users/<USER>/.config/herdr-app"
 
@@ -257,7 +257,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Install the third-party Herdr mods, the Matrix background and the editor "
                     "shortcuts into a Herdr App home, then run refresh-mod-clones.py for the "
-                    "themes, the layout, the settings, the editor mod and the clones.")
+                    "themes, the layout, the settings, the editor and preview mods and the clones.")
     parser.add_argument("--home", default=home_default, help=f"Herdr app home (default: {home_default})")
     parser.add_argument("--dry-run", action="store_true", help="report what would change, write nothing")
     parser.add_argument("--force", action="store_true",

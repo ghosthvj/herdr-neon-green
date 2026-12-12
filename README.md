@@ -9,6 +9,7 @@ Verde neón para [Herdr](https://github.com/herdrdev/herdr-app): el logo de **gh
 - **Herdr** instalado y abierto al menos una vez. La app crea sola los mods base (`agents`, `spaces`, `tabs`, `workspace-chrome`, `workspace-status`) en su directorio de configuración; de ahí salen los clones que pinta este repo.
 - **Python 3** para `setup-herdr-app.py` y `refresh-mod-clones.py`, y para el sondeo de CPU, memoria y disco de la barra de estado: corre **en la máquina del space** (la fuente viaja dentro del mod) y prueba `python3` primero y `python` después, recordando el que responde; la máquina remota necesita al menos uno de los dos.
 - Opcional: **GitHub CLI** con `gh auth login` para el panel de GitHub (los projects piden además el scope `read:project`).
+- Un navegador sin cabeza en la máquina donde viven los HTML —Chromium, Chrome, Edge o Brave—, **sólo para el modo Página** del visor (`preview-green`): sin uno, esos archivos abren igual, en **Estructura**.
 
 ## Instalar desde cero
 
@@ -29,8 +30,8 @@ Verde neón para [Herdr](https://github.com/herdrdev/herdr-app): el logo de **gh
 
 2. Corre `setup-herdr-app.py`: trae los mods de terceros desde sus repos, copia el fondo
    Matrix y deja la sección de atajos del editor en `keys.json`, y al final llama a
-   `refresh-mod-clones.py`, que instala los temas, el layout, `settings.json`, el mod del
-   editor y los cinco clones `-green`:
+   `refresh-mod-clones.py`, que instala los temas, el layout, `settings.json`, los mods propios
+   `editor-green` y `preview-green`, y los cinco clones `-green`:
 
    ```sh
    python3 setup-herdr-app.py --home "/mnt/c/Users/<USER>/.config/herdr-app"
@@ -87,7 +88,8 @@ Los mismos pasos, sin el script de un comando, para quien prefiera no correrlo:
    python3 refresh-mod-clones.py             # lo aplica
    ```
 
-   En Windows, `py -3` en lugar de `python3`. Si tu configuración está en otra ruta, agrega `--home "RUTA"` a los dos comandos.
+   El mismo paso instala los mods propios del bundle (`editor-green`, `preview-green`) cuando
+   faltan. En Windows, `py -3` en lugar de `python3`. Si tu configuración está en otra ruta, agrega `--home "RUTA"` a los dos comandos.
 
 4. En Herdr: `Ctrl+Shift+L` hasta llegar a `my-green`, y en **Settings → Look** elige
    `verde-neon-cyber` o `verde-neon-elegant`. Herdr recarga los mods solo, no hace falta
@@ -125,24 +127,25 @@ como `blocked (nothing written; a clone refused, re-run when it applies)`, no co
 `patched`. Re-corre el instalador cuando el clon aplique, o escríbelos por su cuenta con
 `--only github` o `--only better-files`, que no dependen de ningún clon.
 
-Al árbol de archivos (`better-files`) le pasa lo mismo, y los accesos **Edit** van en dos lugares: **clic en el árbol = vista previa de sólo lectura** en el panel central, tal como viene de upstream, y sobre esa barra un botón **Edit** —en `mods/better-files/views/viewer.js`— que abre el mismo archivo en el mod del editor (`editor-green`) en una pestaña nueva; y en el menú contextual del archivo —`mods/better-files/views/context-menu.js`— una entrada **Edit** al lado de «Open in new tab», que abre lo mismo. En ambos casos en la máquina donde vive el archivo. Lo añade `refresh-mod-clones.py` —en la corrida normal, o con `--only better-files`, que parchea todos los archivos del mod—: idempotente (si ya está, «up to date» y no escribe), con copia previa en `mod-backups/` y verificación con `node --check`. Si `better-files` no está instalado, lo reporta como opcional y la corrida sigue con código 0; si el upstream cambió de forma, avisa y deja el archivo solo — el árbol sigue funcionando, sólo falta el acceso; y si el archivo de algún parche no vén en la versión instalada del mod (una vieja puede traer archivos de menos), lo avisa sin fallar la corrida y parchea el resto.
+Al árbol de archivos (`better-files`) le pasa lo mismo, y los accesos van en dos lugares: **clic en el árbol = vista previa de sólo lectura** en el panel central, tal como viene de upstream, y sobre esa barra dos botones —en `mods/better-files/views/viewer.js`—: **Edit**, que abre el mismo archivo en el mod del editor (`editor-green`) en una pestaña nueva, y **Ver**, que lo muestra en el visor (`preview-green`); y en el menú contextual del archivo —`mods/better-files/views/context-menu.js`— las entradas **Edit** y **Ver** al lado de «Open in new tab», que abren lo mismo. En todos los casos en la máquina donde vive el archivo. Lo añade `refresh-mod-clones.py` —en la corrida normal, o con `--only better-files`, que parchea todos los archivos del mod—: idempotente (si ya está, «up to date» y no escribe), con copia previa en `mod-backups/` y verificación con `node --check`. Si `better-files` no está instalado, lo reporta como opcional y la corrida sigue con código 0; si el upstream cambió de forma, avisa y deja el archivo solo — el árbol sigue funcionando, sólo falta el acceso; y si el archivo de algún parche no vén en la versión instalada del mod (una vieja puede traer archivos de menos), lo avisa sin fallar la corrida y parchea el resto.
 
 ## `refresh-mod-clones.py`
 
 Es un solo archivo, con todo lo necesario adentro: puedes copiarlo solo a otra máquina. Hace tres cosas:
 
 1. Clona los mods base de Herdr en sus versiones `-green` y les aplica las personalizaciones (colores, el logo, el modo `Zones`, el botón GitHub).
-2. Re-aplica los parches de los mods de terceros instalados: `github`, y en `better-files` los dos accesos **Edit** del visor (botón de la barra y entrada del menú contextual).
-3. Instala el layout, los dos temas, `settings.json` y el mod del editor cuando faltan. Si el archivo ya existe y difiere, lo reporta y no lo pisa: solo `--force` lo reemplaza, y guarda la copia previa en `mod-backups/`.
+2. Re-aplica los parches de los mods de terceros instalados: `github`, y en `better-files` los accesos **Edit** y **Ver** del visor (botones de la barra y entradas del menú contextual).
+3. Instala el layout, los dos temas, `settings.json` y los mods propios del editor y del visor cuando faltan. Si el archivo ya existe y difiere, lo reporta y no lo pisa: solo `--force` lo reemplaza, y guarda la copia previa en `mod-backups/`.
 
 ```sh
 python3 refresh-mod-clones.py --dry-run            # no escribe nada
 python3 refresh-mod-clones.py                      # todo
 python3 refresh-mod-clones.py --only agents        # un mod (agents, spaces, tabs, workspace-chrome, workspace-status)
-python3 refresh-mod-clones.py --only themes        # un grupo (layout, themes, settings, editor)
+python3 refresh-mod-clones.py --only themes        # un grupo (layout, themes, settings, editor, preview)
 python3 refresh-mod-clones.py --only editor        # sólo el mod del editor; funciona en un home limpio
+python3 refresh-mod-clones.py --only preview       # sólo el visor; funciona en un home limpio
 python3 refresh-mod-clones.py --only github        # solo los parches del panel
-python3 refresh-mod-clones.py --only better-files  # sólo los accesos Edit del árbol de archivos
+python3 refresh-mod-clones.py --only better-files  # los accesos Edit y Ver del árbol de archivos
 ```
 
 Desde WSL con Herdr en Windows:
@@ -164,7 +167,7 @@ layout (la corrida normal, o `--only editor`, incluso en un home sin `mods/`); s
 está y lo editaste a mano, lo reporta y no lo pisa sin `--force`. `main.test.mjs` nunca sale
 del repo.
 
-Se abre una pestaña así —desde la shell o desde un mod con `run()`—, o con los accesos **Edit** de `better-files`: el botón de la barra del visor o la entrada **Edit** del menú contextual de un archivo (los añade `refresh-mod-clones.py`; el clic en el árbol sigue abriendo la vista previa de sólo lectura):
+Se abre una pestaña así —desde la shell o desde un mod con `run()`—, o con los accesos **Edit** de `better-files`: el botón de la barra del visor o la entrada **Edit** del menú contextual de un archivo (los añade `refresh-mod-clones.py`, que en el mismo lugar agrega **Ver** para el visor `preview-green`; el clic en el árbol sigue abriendo la vista previa de sólo lectura):
 
 ```sh
 herdr-app do tab.new '{"mod":"editor-green","props":{"file":"/abs/path"}}'
@@ -226,6 +229,61 @@ por base64 a un temporal que `mv -f` reemplaza en un rename atómico que conserv
 archivo. El límite de lectura es **1 MiB en bytes**: lo que exceda abre sólo lectura. La
 **guarda remota** lleva el texto en `argv`, y su techo es **360 KiB de UTF-8** por guardado.
 Un archivo binario queda **sólo lectura**. Las teclas, de nuevo, sólo llegan de `keys.json`.
+
+## El visor de archivos (`preview-green`)
+
+Mod propio, incluido en el bundle del instalador junto al editor: abre **una imagen o un HTML en su
+propia pestaña**, leyéndolo de la máquina del space. No reemplaza nada: `better-files` gana un acceso
+**Ver** —el botón de la barra del visor o la entrada del menú contextual de la fila, que añade
+`refresh-mod-clones.py`— que lanza la pestaña; también se abre desde la shell:
+
+```sh
+herdr-app do tab.new '{"mod":"preview-green","props":{"file":"/abs/path/img.png"}}'
+herdr-app do tab.new '{"mod":"preview-green","props":{"file":"/abs/path/img.png","on":"dev-machine"}}'
+```
+
+`on` es una máquina de `hc machine ls`; sin ella, el archivo se busca en esta computadora. La pestaña
+lleva el nombre del archivo y se cierra como cualquier otra.
+
+Qué abre según la extensión, y los modos del selector de la barra:
+
+| Extensión | Modos | Qué muestra |
+|---|---|---|
+| `png jpg jpeg gif webp` | Imagen | La imagen a su tamaño natural, escalada a la caja de la pestaña |
+| `svg` | Imagen / Ver código | La imagen, y el botón **Ver código** pasa a su markup con colores de sintaxis |
+| `html htm xhtml` | Estructura / Página / Fuente | **Estructura** la dibuja con el render de texto enriquecido de Herdr —títulos, listas, tablas, links—, **Página** la dibuja con el navegador de la máquina del archivo —CSS, JS y fuentes— y la muestra como imagen, y **Fuente** muestra el markup con colores |
+| cualquier otra | — | Una frase que nombra el archivo y manda a **Edit** en la misma fila |
+
+Toda lectura corre en la máquina donde vive el archivo —la `on` de los props, si no la del space de la
+pestaña—: `exec("sh", …, { on })` para los bytes de una imagen y `readTextFile(path, { on })` para el
+texto de un HTML o un SVG, como el editor. Lo bajado se escribe en la caché del home de Herdr, en el
+equipo donde corre la app, y ahí se dibuja: el archivo nunca se busca en esa computadora.
+
+El transporte va en pedazos porque la salida de un `exec` tiene un techo propio: cada llamada lee
+**2 MB** en base64 y los concatena hasta completar, con un tope de **50 MB** por archivo de imagen; un
+HTML va entero, hasta los **1 MiB** de texto que trae una lectura. Mientras llegan los pedazos, el
+cuerpo muestra el progreso —bytes bajados y pedazo n de m—, y la barra mantiene los chips de siempre
+(`Preview`, `Loading…`, `read-only`) junto al nombre de la máquina de la lectura.
+
+Lo bajado queda en la caché del home de Herdr, `data/preview-green/`, con clave
+`FNV-1a(máquina, ruta, mtime, tamaño)` y el tamaño en hex — para un render de Página, también el modo y el viewport pliegan en el mismo hash—: un archivo sin cambios se dibuja desde la
+caché sin bajar un byte otra vez, y un `mtime` nuevo vuelve a bajarlo. El runtime de mods de Herdr no
+trae módulos de Node —no hay `fs` ni `crypto`—, así que los bytes se escriben con la API de texto de
+Herdr y el shell del equipo (PowerShell en Windows, `sh` en el resto), y el hash es propio. La caché se poda a **200 archivos / 500 MB**,
+primero los más viejos. Cada fallo nombra su causa en el cuerpo — el archivo no está, la máquina no
+pudo correr el script, un pedazo falló, el header no se entendió, el archivo pasó el tope, el contenido
+es binario —, nunca un panel vacío.
+
+La imagen se escala a partir del tamaño leído del header —PNG, GIF, JPEG, WebP y el `width`/`height` o
+el `viewBox` del SVG— porque la API de mods no tiene `object_fit` y `image()` estira el rectángulo que
+recibe: medir es lo que evita deformar una foto de 3000×2000. Un tamaño que no se puede leer no se
+dibuja: mejor la frase que lo explica.
+
+El HTML tiene además el modo **Página**: un navegador sin cabeza, **en la máquina donde vive el archivo** —ahí están sus assets, nunca en el equipo donde corre la app—, dibuja la página con su CSS y la devuelve como imagen. Por defecto el HTML abre ahí cuando esa máquina tiene navegador, y en **Estructura** cuando no. El dibujo es la primera franja de **2000 px** de la página, a un viewport de 1200×2000; si la página sigue más abajo, se corta ahí y la franja bajo la barra lo dice. Sin servidor de por medio —el render va por `file://`, no levanta uno—, una página que pide datos con `fetch()` en runtime puede quedar vacía: para leerla queda Estructura. `bmp`, `ico`,
+`tiff` y PDF no entran: quedan en la frase de «no es imagen ni HTML» que manda a Edit. La máquina
+remota necesita `sh`; sin él, el cuerpo lo dice. Como con el editor, acá no hay host de Herdr: la
+conducta descrita la sostienen los tests de node del mod (`node --test mods/preview-green/`) y queda
+por verificar en la máquina del usuario.
 
 ## Ajustar el fondo
 
