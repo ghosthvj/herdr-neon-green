@@ -81,7 +81,7 @@ Estructura saying why Página is not offered.
 | T5 Docs (README, guía técnica) and verification | all | inline | bb77354 |
 | T6 Transport without Node builtins: local shell writes, JS hash and base64 | S1 S7 S8 S9 | inline | |
 | T7 Docs correction for the T6 transport | all | inline | |
-| T8 Docs for the Página mode | S10 | inline | |
+| T8 Docs for the Página mode | S10 | inline | 024b566 |
 
 Slice record, one commit per work unit: T1 5264b6d (961 lines — the mod, its tests and
 this document together, because a mod is not reviewable apart from the tests that pin it);
