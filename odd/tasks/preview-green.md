@@ -156,3 +156,8 @@ headless CLI draws with CSS/JS/fonts from `file://` and `--allow-file-access-fro
 server, no port, no tunnel); a page that `fetch()`es at runtime can still come up empty, which is
 why the mode is additive and the strip names the viewport it drew.
 
+Opening — Published as PR #1 (https://github.com/ghosthvj/herdr-neon-green/pull/1), base `main`,
+branch `feat/preview-green`, single PR by the user's choice (A) with all twelve commits kept as the
+review slices. The repository has no `.github/` (no PR template, no CI workflows), so nothing but
+the suites above gates it.
+
