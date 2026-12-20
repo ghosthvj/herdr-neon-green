@@ -15,6 +15,8 @@ SOURCES = (
     f'{FIXTURES}/agents.js', f'{FIXTURES}/tabs.js',
     'mods/agents-green/main.js', 'mods/agents-green/activity-probe.js',
     'mods/tabs-green/main.js',
+    'mods/workspace-chrome-green/nan-credits.js',
+    'mods/workspace-chrome-green/nan.png',
     'mods/workspace-status-green/metrics.py',
     'layouts/my-green.json',
     'themes/verde-neon-cyber.json', 'themes/verde-neon-elegant.json',
@@ -23,6 +25,9 @@ SOURCES = (
 )
 BEGIN = '# BEGIN GENERATED REFRESH BUNDLE\n'
 END = '# END GENERATED REFRESH BUNDLE\n'
+# Only text sources are stored with their newlines normalised; a binary asset (the NaN
+# favicon) travels byte for byte, or its PNG signature would be rewritten.
+TEXT_SUFFIXES = ('.js', '.py', '.json', '.md', '.txt')
 
 
 def generated_bundle():
@@ -34,7 +39,7 @@ def generated_bundle():
     for path in SOURCES:
         key = Path(path).name if path.startswith(FIXTURES) else path
         payload = (ROOT / path).read_bytes()
-        if not path.startswith(FIXTURES):
+        if not path.startswith(FIXTURES) and Path(path).suffix in TEXT_SUFFIXES:
             payload = payload.replace(b'\r\n', b'\n')
         encoded = base64.b64encode(zlib.compress(payload, 9)).decode('ascii')
         lines.append(f'    {key!r}: (')

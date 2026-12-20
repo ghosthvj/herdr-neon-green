@@ -40,7 +40,7 @@ de configuración.
 | `layouts/my-green.json` | Layout propio clonado de `main`: marco de pane con foco de 2 px y el panel de agents apuntando al mod clonado | Opcional — ver abajo |
 | `mods/agents-green/` | Clon del mod `agents`: fondo en `surface`, fila enfocada en `raised`, la rosa de gentle-shell, un tercer modo de orden, `Zones`, y el sondeo de subagentes de Gentle Shell (`activity-probe.js`) | Opcional — requiere el layout |
 | `mods/spaces-green/` | Clon del mod `spaces`: fondo en `surface` y cada space como **tarjeta** de tres líneas — chip de color, rama con `↑/↓` y el agente que lo trabaja—, con borde de estado a la izquierda y separadores de máquina en versalitas. Activo en `raised` | Opcional — requiere el layout |
-| `mods/workspace-chrome-green/` | Clon del mod `workspace-chrome`: brand (el logo de **ghosthvj**) y footer (Settings / Add machine) en `surface` | Opcional — requiere el layout |
+| `mods/workspace-chrome-green/` | Clon del mod `workspace-chrome`: brand (el logo de **ghosthvj**) y footer (Settings / Add machine) en `surface`, más la fila de **créditos de NaN** arriba de Settings | Opcional — requiere el layout |
 | `mods/workspace-status-green/` | Clon del mod `workspace-status`: la barra inferior suma `CPU · Memory · Disk` del equipo del space justo después del nombre de la máquina y cierra el grupo de la izquierda con la carpeta —máquina │ carga │ rama + agentes │ carpeta, con un filete de 1 px entre grupos—, refrescado cada 5 s. Solo el hint de la paleta queda a la derecha | Opcional — requiere el layout |
 | — (no incluidos) | Mods de terceros [better-files](https://github.com/munza/herdr-mods/tree/main/better-files) y [better-changes](https://github.com/munza/herdr-mods/tree/main/better-changes) (Apache-2.0): árbol de archivos y panel Git. No se copian acá, se instalan desde su repo | Opcional — requiere el layout, ver abajo |
 | `mods/tabs-green/` | Clon del mod `tabs`: agrega el botón **GitHub** después de `Changes` y antes de los controles de ventana, reusando el ícono del mod upstream | Opcional — requiere el layout |
@@ -589,6 +589,63 @@ original, para que un `diff` contra el mod de Herdr muestre sólo estas líneas.
 
 `mods/` originales son de Herdr y se reemplazan en cada arranque; las copias `-green/` son tuyas y no
 se tocan. Volver atrás es cambiar los cinco nombres en `layouts/my-green.json`.
+
+#### Los créditos de NaN (`workspace-chrome-green`)
+
+Arriba de **Settings** va el bloque de créditos (diseño `design/credits-footer/01-barra-con-rotulo`):
+una línea de 11.5 px con el isotipo de NaN (`nan.png`, 20 px — el bloque de créditos mide 40, así
+que entra sin cambiar el alto del pie: 20 + 5 + 3 = 28; es el apple-touch-icon de 180 px de
+`nan.builders` escalado a 40 px con Lanczos, **RGBA** —el fondo queda transparente, sin el cuadro
+opaco del favicon— y un leve lift de RGB con `lutrgb`; el `eq` de ffmpeg pisaba el alfa) y solo
+`NaN` a la izquierda (sin `credits` ni `sin saldo`, que rompían la línea), `5,640 / 14,000` a la
+derecha, y debajo una barra de 3 px con el porcentaje usado y su cifra redondeada al final en la
+misma línea (`40%`, `flex_1` para la barra y `flex_none` para el número), dentro de
+`Progress`/`ProgressTrack`/`ProgressIndicator` de `gpui-base` para que un lector de pantalla anuncie
+el porcentaje. La barra y su cifra cambian de color con el tramo (`creditColor`): verde (`t.accent`)
+hasta el 50 %, amarillo en 70 % (`t.blocked`), naranja `#FF8A00` en 85 % y el rojo del tema
+(`t.ansi1`) en 100 %; `frozen` va en rojo aunque el número no llegue a 100.
+Agotado o `frozen`, el tooltip lo dice (estado, packs y renovación). En el rail colapsado quedan la
+barra de 32 px y un punto del color del tramo, con el tooltip completo. Un filete de 1 px (`creditDivider`, `t.border`) separa los créditos
+de Settings y se dibuja solo cuando hay lectura; cruza todo el ancho interior del pie (el bloque de
+créditos conserva su `px 8`, así que la barra de progreso queda más angosta que el filete, como en
+el artboard). Su aire es mayor arriba (pt 6: la barra no queda pegada al filete) que abajo (pb 4,
+más el propio aire de la fila). El
+bloque mide 48 px (con 8 de aire arriba para despegarlo de la línea del pie) y el filete 11
+(6 + 1 + 4), así que el pie (`sidebar-footer` en `layouts/my-green.json`) pasó de 69 a **127 px**
+(4 + 48 + 11 + 28 + 28 + 8); con 69 se cortaba Add machine.
+
+El tamaño 11.5 se pide como `text_size(9.5)`: el bump de +2 px de los clones de sidebar
+(`SIZE_MAP`) lo convierte en 11.5, igual que el diseño.
+
+Los datos salen de `GET https://api.nan.builders/v1/usage?start_date=<hoy>&end_date=<hoy>`, que
+devuelve `credits` del período de facturación actual (`allowance`, `used`, `remaining`,
+`pack_credits`, `frozen`, `period_start`/`period_end`) sin importar la ventana pedida. El endpoint
+tiene su propio límite de 30 consultas por minuto por miembro, así que el mod consulta **una vez
+por minuto** (`CREDITS_TICK = 60000`) y comparte la lectura entre las dos copias del mod (brand y
+footer) por `shared("nan.credits")`: si la lectura no cambió, no escribe ni redibuja.
+
+La key es **la de Pi**, la misma con la que corre la sesión: el mod la lee con `readTextFile` de
+`~/.gentle-shell/agent/auth.json` (o `~/.pi/agent/auth.json`, el primero que exista), del proveedor
+`nan`, y no la escribe, imprime ni guarda. Una key `!comando` (gestor de secretos) se deja pasar:
+el mod no la resuelve. Si Pi corre en una **máquina de Herdr** (Add machine, por SSH) y la ventana
+en Windows, el mod ejecuta un probe Python embebido (`REMOTE_PROBE`, stdlib) con `exec(python,
+["-c", REMOTE_PROBE], { on: machine })` sobre las máquinas de `machines()`: el probe lee la key y
+consulta `/v1/usage` **ahí**, e imprime solo el objeto `credits`; la key nunca cruza. La ruta que
+responde (`machine` e intérprete: `python3` y si no `python`) queda en `shared("nan.credits.route")`
+y se prueba primero en el tick siguiente. Mientras no haya lectura —o si la API falla— la fila no se
+dibuja; ante un error queda la última lectura en pantalla.
+
+El bloque es un enlace al dashboard de NaN (`https://cloud.nan.builders/dashboard`, `CREDITS_URL`):
+`role("link")`, `cursor_pointer` y `on_click` que lo abre en el navegador de la ventana con `exec`
+(herdr no tiene comando de abrir URL: `cmd /c start "" <url>` en Windows, `open` en macOS,
+`xdg-open` en Linux; ver `openUrlArgv`). El enlace es invisible: sin fondo ni cambio de color al
+pasar el puntero, el bloque se ve igual que siempre.
+
+La lógica pura vive en `mods/workspace-chrome-green/nan-credits.js` (se instala junto a `main.js`
+por `PROBE_FILES`) y se prueba con `node --test mods/workspace-chrome-green/nan-credits.test.mjs`;
+`main.js` solo orquesta `init`, el timer y la fila. Volver atrás es sacar la regla de la fila en
+`RULES["workspace-chrome"]`, correr `python3 tools/sync-refresh-bundle.py` y `python3 -m unittest
+discover -s tests`.
 
 #### La barra de estado (`workspace-status-green`)
 

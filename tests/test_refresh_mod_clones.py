@@ -1944,3 +1944,149 @@ class RefreshExternalBlocked(unittest.TestCase):
         self.assertIn('remembered("github.repos")', text)
         self.assertIn('if (!cwd) return;', text)
         self.assertNotIn('blocked', out)
+
+
+class RefreshCreditsFooter(unittest.TestCase):
+    """The sidebar footer shows how many NaN credits the plan has this period."""
+
+    root = Path(__file__).resolve().parents[1]
+
+    def shipped(self):
+        return (self.root / 'tests/fixtures/herdr-v0.1.16/workspace-chrome.js').read_text(encoding='utf-8')
+
+    def patched(self):
+        text, _report, _sizes, _unknown = refresh.patch_base(self.shipped(), 'workspace-chrome')
+        return text
+
+    def test_the_footer_draws_the_credits_row_above_settings(self):
+        text = self.patched()
+        self.assertIn('.id("nan-credits")', text)
+        self.assertLess(text.index('creditRow(t, collapsed)'), text.index('row("settings"'))
+
+    def test_the_row_is_a_bar_with_its_label_and_numbers(self):
+        # design/credits-footer/01-barra-con-rotulo: label on the left, numbers on the
+        # right, a 3 px bar underneath inside a Progress so a screen reader reads it.
+        text = self.patched()
+        self.assertIn('import { h_flex, v_flex, Progress, ProgressTrack, ProgressIndicator } from "gpui-base";', text)
+        self.assertIn('Progress.new("nan-credits-bar").value(pct).accessibility_label(tip).flex_1()', text)
+        self.assertIn('ProgressTrack.new().w_full().h(3).rounded(2).bg(t.border)', text)
+        self.assertIn('ProgressIndicator.new().h_full().w(`${pct}%`).rounded(2).bg(tone)', text)
+        self.assertIn('.child(div().text_color(t.foreground).child(creditNumbers(c)))', text)
+        # The NaN mark rides in front of the label at 20 px: at 14 it read as a speck.
+        self.assertIn('image("mods/workspace-chrome-green/nan.png").size(20)', text)
+        self.assertLess(text.index('nan.png'), text.index('creditName(c)'))
+        self.assertIn('if (!c || typeof c.used !== "number") return null;', text)
+        self.assertIn('.when(Boolean(this.creditRow(t, collapsed)), el => el.child(this.creditRow(t, collapsed)).child(this.creditDivider(t)))', text)
+        # The bumped sidebar scale maps our 9.5 to 11.5 px, as the artboard's label.
+        self.assertIn('text_size(11.5)', text)
+        self.assertNotIn('text_size(9.5)', text)
+
+    def test_the_clone_asks_once_a_minute_and_keeps_the_reading_shared(self):
+        text = self.patched()
+        self.assertIn('cx.timer.every(CREDITS_TICK, cx => this.refreshCredits(cx));', text)
+        self.assertIn('this.nanCredits = shared(CREDITS_KEY) ?? null;', text)
+        self.assertIn('setShared(CREDITS_KEY, next);', text)
+
+    def test_the_clone_reads_pis_own_key_and_asks_the_usage_endpoint(self):
+        text = self.patched()
+        self.assertIn('import { theme, run, props, window, shared, setShared, updates, layout, home, readTextFile, exec, machines } from "herdr";', text)
+        self.assertIn('import { CREDITS_KEY, CREDITS_URL, CREDITS_ROUTE, CREDITS_TICK, due, nanKey, fetchCredits, remoteCredits, creditColor, creditName, creditNumbers, creditPercent, creditPercentText, creditsTooltip, openUrlArgv, sameCredits } from "./nan-credits.js";', text)
+        self.assertIn('nanKey(async path => readTextFile(path), home())', text)
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/nan-credits.js').decode('utf-8')
+        self.assertIn('https://api.nan.builders/v1/usage?start_date=', helper)
+        self.assertIn('.gentle-shell/agent', helper)
+
+    def test_the_clone_asks_the_machine_where_pi_lives_through_herdr_core(self):
+        # Pi runs in a Herdr machine (Add machine, over SSH) while the window lives on
+        # Windows: the probe runs there through exec's `on` and only the figures return.
+        text = self.patched()
+        self.assertIn('const found = await remoteCredits(exec, machines().map(m => m.name), route);', text)
+        self.assertIn('setShared(CREDITS_ROUTE, { machine: found.machine, python: found.python });', text)
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/nan-credits.js').decode('utf-8')
+        self.assertIn('await run(python, ["-c", REMOTE_PROBE], { on: machine, timeout: 20000 })', helper)
+        self.assertNotIn('wsl.exe', helper)
+
+    def test_the_clone_installs_the_credits_helper_it_imports(self):
+        self.assertIn('nan-credits.js', refresh.PROBE_FILES['workspace-chrome'])
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/nan-credits.js')
+        self.assertEqual(helper.replace(b'\r\n', b'\n'),
+                         (self.root / 'mods/workspace-chrome-green/nan-credits.js').read_bytes().replace(b'\r\n', b'\n'))
+
+    def test_the_clone_installs_the_nan_favicon(self):
+        # The 180 px apple-touch-icon scaled to 40x40 (shown at 20 px, crisp at 2x), RGBA
+        # with the background square transparent; byte for byte the repo copy and the
+        # embedded one. Colour type 6 is the guard: an opaque square looks like a plate.
+        import struct
+
+        self.assertIn('nan.png', refresh.PROBE_FILES['workspace-chrome'])
+        icon = refresh.embedded_resource('mods/workspace-chrome-green/nan.png')
+        self.assertEqual(icon[:8], b'\x89PNG\r\n\x1a\n')
+        self.assertEqual(struct.unpack('>II', icon[16:24]), (40, 40))
+        self.assertEqual(icon[25], 6, 'nan.png must be RGBA with a transparent background')
+        self.assertEqual(icon, (self.root / 'mods/workspace-chrome-green/nan.png').read_bytes())
+        self.assertEqual(refresh.PROBE_FILES['workspace-chrome']['nan.png'],
+                         'mods/workspace-chrome-green/nan.png')
+
+    def test_the_reference_clone_is_what_the_script_generates(self):
+        reference = (self.root / 'mods/workspace-chrome-green/main.js').read_text(encoding='utf-8')
+        self.assertEqual(self.patched(), reference.replace('\r\n', '\n'))
+
+    def test_a_hairline_separates_the_credits_from_settings(self):
+        # design/credits-footer part 4f5584eb6b78 ("Separa este bloque de Settings"):
+        # the divider rides the credits row's own condition, so both vanish together.
+        text = self.patched()
+        self.assertIn('creditDivider(t) {', text)
+        self.assertIn('return h_flex().w_full().pt(6).pb(4).child(div().w_full().h(1).flex_none().bg(t.border));', text)
+        # The line spans the footer's inner width; the credits block keeps its px 8, so
+        # its bar stays narrower than the divider, as in the artboard.
+        self.assertNotIn('px(8).pt(6).pb(4)', text)
+        self.assertLess(text.index('this.creditRow(t, collapsed)).child(this.creditDivider(t))'), text.index('row("settings"'))
+
+    def test_the_credits_block_links_to_the_nan_dashboard(self):
+        text = self.patched()
+        self.assertIn('.cursor_pointer().role("link")', text)
+        self.assertIn('.on_click(() => this.openCredits()).tooltip(tip)', text)
+        # The link is invisible: no hover background, the block keeps its look.
+        self.assertNotIn('hover(s => s.bg(t.hover)).on_click(() => this.openCredits())', text)
+        self.assertIn('const { command, args } = openUrlArgv(CREDITS_URL, window()?.platform);', text)
+        self.assertIn('exec(command, args).catch(() => {});', text)
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/nan-credits.js').decode('utf-8')
+        self.assertIn('https://cloud.nan.builders/dashboard', helper)
+
+    def test_the_bar_and_its_percentage_share_one_line(self):
+        # design part 6218991e59e3: [bar ----] [40%] on the same row; the bar takes the
+        # rest of the width (flex_1) and the figure stays at its end.
+        text = self.patched()
+        self.assertIn('.child(h_flex().w_full().items_center().gap(8)', text)
+        self.assertIn('Progress.new("nan-credits-bar").value(pct).accessibility_label(tip).flex_1()', text)
+        self.assertIn('.child(div().flex_none().text_size(11.5).text_color(tone).child(creditPercentText(c))));', text)
+        # design comment jva571fb: the bar and its figure run green -> yellow -> orange ->
+        # red with the percentage; frozen is red whatever the figure says.
+        self.assertIn('const tone = creditColor(spent ? 100 : pct, t);', text)
+        self.assertIn('.child(div().text_color(t.muted).child(creditName(c))))', text)
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/nan-credits.js').decode('utf-8')
+        self.assertIn('#FF8A00', helper)
+        self.assertIn('.id("nan-credits").w_full().h(48).pt(8)', text)
+
+    def test_the_bundled_layout_gives_the_footer_room_for_the_credits_row(self):
+        # 4 pt + 48 credits + 11 divider (6 above the hairline, 1 line, 4 below) + 28 Settings
+        # + 28 Add machine + 8 pb = 127 px.
+        import json
+
+        data = json.loads(refresh.embedded_resource('layouts/my-green.json').decode('utf-8'))
+        found = {}
+
+        def walk(node):
+            if not isinstance(node, dict):
+                return
+            if node.get('id') == 'sidebar-footer':
+                found['px'] = (node.get('size') or {}).get('px')
+            for child in node.get('children') or []:
+                walk(child)
+
+        walk(data)
+        self.assertEqual(found.get('px'), 127)
+
+    def test_the_patched_clone_still_parses(self):
+        ok, how = refresh.syntax_ok(self.patched())
+        self.assertTrue(ok, how)

@@ -1,6 +1,6 @@
 # herdr-neon-green
 
-Verde neón para [Herdr](https://github.com/herdrdev/herdr-app): el logo de **ghosthvj** en la barra lateral, las tarjetas de spaces, la barra de estado con CPU, memoria y disco del equipo, dos temas, el layout `my-green` y un fondo Matrix detrás de los terminales. Incluye el tema a juego para Gentle Shell.
+Verde neón para [Herdr](https://github.com/herdrdev/herdr-app): el logo de **ghosthvj** en la barra lateral, las tarjetas de spaces, la barra de estado con CPU, memoria y disco del equipo, los créditos de NaN en el pie del sidebar, dos temas, el layout `my-green` y un fondo Matrix detrás de los terminales. Incluye el tema a juego para Gentle Shell.
 
 ![Herdr con el layout my-green](docs/herdr-neon-green.png)
 
@@ -9,6 +9,7 @@ Verde neón para [Herdr](https://github.com/herdrdev/herdr-app): el logo de **gh
 - **Herdr** instalado y abierto al menos una vez. La app crea sola los mods base (`agents`, `spaces`, `tabs`, `workspace-chrome`, `workspace-status`) en su directorio de configuración; de ahí salen los clones que pinta este repo.
 - **Python 3** para `setup-herdr-app.py` y `refresh-mod-clones.py`, y para el sondeo de CPU, memoria y disco de la barra de estado: corre **en la máquina del space** (la fuente viaja dentro del mod) y prueba `python3` primero y `python` después, recordando el que responde; la máquina remota necesita al menos uno de los dos.
 - Opcional: **GitHub CLI** con `gh auth login` para el panel de GitHub (los projects piden además el scope `read:project`).
+- Opcional: la **API key de NaN** guardada por Pi (`~/.gentle-shell/agent` o `~/.pi/agent`) para la fila `NaN credits …` del pie del sidebar; el mod la lee de ahí y consulta `GET https://api.nan.builders/v1/usage` una vez por minuto, sin guardarla ni mostrarla. Si Pi vive en una máquina de Herdr (Add machine, por SSH), el probe corre ahí vía `exec` y a la ventana solo vuelven los números.
 
 ## Instalar desde cero
 
