@@ -294,7 +294,7 @@ STATUS_METHODS = """  init(_props, cx) {
 # The sidebar footer's own credits block, inserted as whole methods so the rules that add
 # them stay one line of `find`: upstream's render() is left in place and only gains one
 # child, and the readings and their /v1/usage calls live in the helper the clone installs
-# next to main.js (nan-credits.js, PROBE_FILES), where the repo's node tests reach them.
+# next to main.js (providers.js, PROBE_FILES), where the repo's node tests reach them.
 CREDITS_METHODS = """  init(_props, cx) {
     // The last readings survive a redraw; the timer is the only thing that pays for new ones.
     this.nanReadings = shared(CREDITS_KEY) ?? null;
@@ -732,7 +732,7 @@ RULES: dict[str, list[tuple[str, str, int]]] = {
         # nothing until the first reading arrives.
         ('import { theme, run, props, window, shared, setShared, updates, layout } from "herdr";',
          'import { theme, run, props, window, shared, setShared, updates, layout, home, readTextFile, exec, machines } from "herdr";'
-         '{{eol}}import { CREDITS_KEY, CREDITS_OTHER, CREDITS_ACTIVE, CREDITS_ROUTE, CREDITS_TICK, due, localProviders, fetchProviders, remoteCredits, creditColor, creditPercent, creditPercentText, readingTitle, readingTooltip, panelNum, activeId, sameCredits, sameReading, creditsUrl, openUrlArgv } from "./nan-credits.js";',
+         '{{eol}}import { CREDITS_KEY, CREDITS_OTHER, CREDITS_ACTIVE, CREDITS_ROUTE, CREDITS_TICK, due, localProviders, fetchProviders, remoteCredits, creditColor, creditPercent, creditPercentText, readingTitle, readingTooltip, panelNum, activeId, sameCredits, sameReading, creditsUrl, openUrlArgv } from "./providers.js";',
          1),
         ('import { h_flex, v_flex } from "gpui-base";',
          'import { h_flex, v_flex, Progress, ProgressTrack, ProgressIndicator, Tabs, Tab } from "gpui-base";',
@@ -869,10 +869,16 @@ CLONE_SUFFIX = "-green"
 # written into the clone on every refresh (a probe is a program, not a one-line string);
 # the status bar also carries its probe's source inline in main.js as PROBE, so it can run
 # on another machine -- with_status_clock builds that literal from the same embedded copy.
+# Files an earlier version of this script installed into a clone and no longer ships:
+# they are the script's own, not hand edits, so a refresh drops them instead of refusing.
+RETIRED: dict[str, tuple[str, ...]] = {
+    "workspace-chrome": ("nan-credits.js",),
+}
+
 PROBE_FILES: dict[str, dict[str, str]] = {
     "agents": {"activity-probe.js": "mods/agents-green/activity-probe.js"},
     "workspace-chrome": {
-        "nan-credits.js": "mods/workspace-chrome-green/nan-credits.js",
+        "providers.js": "mods/workspace-chrome-green/providers.js",
         # The NaN mark in front of the credits label: the 180 px apple-touch-icon from
         # nan.builders scaled to 40 px (lanczos) keeping its palette alpha (RGBA, no
         # background square), with a mild RGB lift so the glow reads on the dark surface.
@@ -1882,7 +1888,7 @@ EMBEDDED_RESOURCES = {
         b"j40Acfx44UXTRHeCnWMcHKC9FzRVJP/717+7qOFq5pnknZgDw0Wnitw8UpU3vSpPH9Z5e5CGDyI9Du/z/PMZ6yo3yZa0fbOj7X/+e1jbVpP3aOsx"
         b"uT/wq423D5ZZoQ9C6k+zQ+p6pN6i7e3R9uj/KTX1cg=="
     ),
-    'mods/workspace-chrome-green/nan-credits.js': (
+    'mods/workspace-chrome-green/providers.js': (
         b"eNrlXO922zaW/+6nQDRNSzYybadJmsp1fZzUbT1t42zsTKfr+kiUBFuMKVJDUlZc13v2IfZd9vs+yj7J/u69AAhSkptOdz9tz0wsguAFcP/h/gO2"
         b"ttTrIr9OxrpQU13polQXeaGqiVYlGodxgecc7ZE6Rduo0GOdVUmcluiTlGqaj+epVoWOx6WKC01fbmxtqTzTpXqdqDilVzdqFt+UapFUk66q4iud"
         b"qYsin6LDJ6XKF5mKLwEVI6WYR49g3DCweanHdj4EdV6ioxrFKYaPs7HK9DXmvSiSqtJZV82KJKvwBT4oqxxTRaebxUQXOtrY0O9neVGpUZ6VlXr5"
@@ -2338,7 +2344,8 @@ def finish_plan(result: dict, dst: Path, output: Tree, *, dry_run: bool, backup:
     previous = None
     if dst.exists() or dst.is_symlink():
         installed = tree_entries(dst)
-        extra = sorted(set(installed) - set(output) - HERDR_GENERATED)
+        retired = {Path(name) for name in RETIRED.get(result.get("mod", ""), ())}
+        extra = sorted(set(installed) - set(output) - HERDR_GENERATED - retired)
         kept = [path for path in extra if path.name.endswith(PRESERVED_SUFFIXES)]
         extra = [path for path in extra if path not in kept]
         if extra:

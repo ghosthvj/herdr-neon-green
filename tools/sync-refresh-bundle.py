@@ -15,7 +15,7 @@ SOURCES = (
     f'{FIXTURES}/agents.js', f'{FIXTURES}/tabs.js',
     'mods/agents-green/main.js', 'mods/agents-green/activity-probe.js',
     'mods/tabs-green/main.js',
-    'mods/workspace-chrome-green/nan-credits.js',
+    'mods/workspace-chrome-green/providers.js',
     'mods/workspace-chrome-green/nan.png',
     'mods/workspace-chrome-green/openai.svg',
     'mods/workspace-chrome-green/anthropic.svg',

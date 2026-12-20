@@ -49,15 +49,15 @@ and the active provider's meters below it. Design spec: `design/provider-meters/
 - **S7** — Everything already shipped keeps working: NaN panel numbers/tooltip/percentage,
   `creditDivider` hairline between the widget and Settings, Settings and Add machine rows, the
   rail (collapsed) shows a dot of the active provider's colour, `node --test
-  mods/workspace-chrome-green/nan-credits.test.mjs` and `python3 -m unittest discover -s tests`
+  mods/workspace-chrome-green/providers.test.mjs` and `python3 -m unittest discover -s tests`
   stay green, `python3 tools/sync-refresh-bundle.py --check` clean, and the repo reference clone
   `mods/workspace-chrome-green/main.js` still equals what the script generates.
 
 ## Tasks
 
-- T1 — data layer in `mods/workspace-chrome-green/nan-credits.js` (S3, S4, S5, S6): provider
+- T1 — data layer in `mods/workspace-chrome-green/providers.js` (S3, S4, S5, S6): provider
   detection from the auth store, per-provider fetch + normalisation, active-provider selection,
-  tests in `nan-credits.test.mjs` — commit: d46410e
+  tests in `providers.test.mjs` — commit: d46410e
 - T2 — remote probe multi-provider (S6): `REMOTE_PROBE` returns all providers' raw answers; node
   tests against a local HTTP server — commit: d46410e
 - T3 — clone UI + layout (S2, S5, S7): `refresh-mod-clones.py` `CREDITS_METHODS` renders tabs and
@@ -77,4 +77,6 @@ and the active provider's meters below it. Design spec: `design/provider-meters/
 - L3 (handoff, verbatim): "Implement the design artboard design/provider-meters/03-pestanas-con-medidores.html"
   — chose artboard 03 ("Pestañas con medidores") over 01 and 02.
 
-- L4 (verification, this session): node --test 36/36; python unittest 140 OK (6 skipped); sync-refresh-bundle --check clean; standalone install parses with nan-credits.js, nan.png, openai.svg, anthropic.svg. Slice boundary: 2 commits, 1692 authored lines — larger than the ~400-line unit (UI + data layer shipped together because the widget is one behavior); delivery shape (single PR or chained) left to the human. Handoff implemented without previewUrl (app runs on the user's Windows box).
+- L4 (verification, this session): node --test 36/36; python unittest 140 OK (6 skipped); sync-refresh-bundle --check clean; standalone install parses with providers.js, nan.png, openai.svg, anthropic.svg. Slice boundary: 2 commits, 1692 authored lines — larger than the ~400-line unit (UI + data layer shipped together because the widget is one behavior); delivery shape (single PR or chained) left to the human. Handoff implemented without previewUrl (app runs on the user's Windows box).
+
+- L5 (user + rename): the helper `nan-credits.js` now covers three providers, so it is `providers.js` (+ `providers.test.mjs`); the script's RETIRED map drops the old file from clones installed before the rename instead of refusing. All suites green (node 36/36, unittest 141 OK / 6 skipped, bundle in sync).

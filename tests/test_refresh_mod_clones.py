@@ -2023,7 +2023,7 @@ class RefreshCreditsFooter(unittest.TestCase):
         self.assertIn('? [{ label: "", pct: creditPercent(r), resets: null }]', text)
         self.assertIn(': r.windows ?? [];', text)
         self.assertIn('const tone = creditColor(w.pct, t);', text)
-        helper = refresh.embedded_resource('mods/workspace-chrome-green/nan-credits.js').decode('utf-8')
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/providers.js').decode('utf-8')
         self.assertIn('export function codexFromUsage', helper)
         self.assertIn('export function claudeFromUsage', helper)
         self.assertIn('export function readingsFromAnswers', helper)
@@ -2049,10 +2049,10 @@ class RefreshCreditsFooter(unittest.TestCase):
         # oauth shapes, expired entries and !command keys skipped).
         text = self.patched()
         self.assertIn('import { theme, run, props, window, shared, setShared, updates, layout, home, readTextFile, exec, machines } from "herdr";', text)
-        self.assertIn('import { CREDITS_KEY, CREDITS_OTHER, CREDITS_ACTIVE, CREDITS_ROUTE, CREDITS_TICK, due, localProviders, fetchProviders, remoteCredits, creditColor, creditPercent, creditPercentText, readingTitle, readingTooltip, panelNum, activeId, sameCredits, sameReading, creditsUrl, openUrlArgv } from "./nan-credits.js";', text)
+        self.assertIn('import { CREDITS_KEY, CREDITS_OTHER, CREDITS_ACTIVE, CREDITS_ROUTE, CREDITS_TICK, due, localProviders, fetchProviders, remoteCredits, creditColor, creditPercent, creditPercentText, readingTitle, readingTooltip, panelNum, activeId, sameCredits, sameReading, creditsUrl, openUrlArgv } from "./providers.js";', text)
         self.assertIn('localProviders(async path => readTextFile(path), home())', text)
         self.assertIn('let next = await fetchProviders(fetch, providers);', text)
-        helper = refresh.embedded_resource('mods/workspace-chrome-green/nan-credits.js').decode('utf-8')
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/providers.js').decode('utf-8')
         self.assertIn('https://api.nan.builders/v1/usage?start_date=', helper)
         self.assertIn('.gentle-shell/agent', helper)
         self.assertIn('export function providersFromStore', helper)
@@ -2067,7 +2067,7 @@ class RefreshCreditsFooter(unittest.TestCase):
         self.assertIn('const found = await remoteCredits(exec, machines().map(m => m.name), route);', text)
         self.assertIn('next = found.readings;', text)
         self.assertIn('setShared(CREDITS_ROUTE, { machine: found.machine, python: found.python });', text)
-        helper = refresh.embedded_resource('mods/workspace-chrome-green/nan-credits.js').decode('utf-8')
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/providers.js').decode('utf-8')
         self.assertIn('await run(python, ["-c", REMOTE_PROBE], { on: machine, timeout: 20000 })', helper)
         self.assertNotIn('wsl.exe', helper)
         # T2/S6: the probe answers for every provider at once, still GETs only.
@@ -2077,10 +2077,10 @@ class RefreshCreditsFooter(unittest.TestCase):
         self.assertNotIn('oauth/token', helper)
 
     def test_the_clone_installs_the_credits_helper_it_imports(self):
-        self.assertIn('nan-credits.js', refresh.PROBE_FILES['workspace-chrome'])
-        helper = refresh.embedded_resource('mods/workspace-chrome-green/nan-credits.js')
+        self.assertIn('providers.js', refresh.PROBE_FILES['workspace-chrome'])
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/providers.js')
         self.assertEqual(helper.replace(b'\r\n', b'\n'),
-                         (self.root / 'mods/workspace-chrome-green/nan-credits.js').read_bytes().replace(b'\r\n', b'\n'))
+                         (self.root / 'mods/workspace-chrome-green/providers.js').read_bytes().replace(b'\r\n', b'\n'))
 
     def test_the_clone_installs_the_nan_favicon(self):
         # The 180 px apple-touch-icon scaled to 40x40 (shown at 20 px, crisp at 2x), RGBA
@@ -2121,7 +2121,7 @@ class RefreshCreditsFooter(unittest.TestCase):
         self.assertNotIn('hover(s => s.bg(t.hover)).on_click(() => this.openCredits', text)
         self.assertIn('const { command, args } = openUrlArgv(creditsUrl(id), window()?.platform);', text)
         self.assertIn('exec(command, args).catch(() => {});', text)
-        helper = refresh.embedded_resource('mods/workspace-chrome-green/nan-credits.js').decode('utf-8')
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/providers.js').decode('utf-8')
         self.assertIn('https://cloud.nan.builders/dashboard', helper)
         self.assertIn('https://chatgpt.com/codex/settings/usage', helper)
         self.assertIn('https://claude.ai/settings/usage', helper)
@@ -2139,7 +2139,7 @@ class RefreshCreditsFooter(unittest.TestCase):
         self.assertIn('const tone = creditColor(w.pct, t);', text)
         self.assertIn('const spent = r.kind === "nan" && (r.frozen || r.remaining <= 0);', text)
         self.assertIn('const tone = creditColor(spent ? 100 : pct, t);', text)
-        helper = refresh.embedded_resource('mods/workspace-chrome-green/nan-credits.js').decode('utf-8')
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/providers.js').decode('utf-8')
         self.assertIn('#FF8A00', helper)
         self.assertIn('.id("nan-credits").w_full().items_center().pt(4)', text)
 
@@ -2166,3 +2166,32 @@ class RefreshCreditsFooter(unittest.TestCase):
     def test_the_patched_clone_still_parses(self):
         ok, how = refresh.syntax_ok(self.patched())
         self.assertTrue(ok, how)
+
+    def test_a_clone_from_before_the_rename_refreshes_and_drops_the_old_helper(self):
+        # nan-credits.js was the helper's name before it covered three providers; a clone
+        # installed by the old script must refresh (not refuse on the strays) and forget it.
+        import subprocess
+
+        root = self.root
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            stock = home / 'mods/workspace-chrome'
+            stock.mkdir(parents=True)
+            for name in ('main.js', 'mod.json'):
+                (stock / name).write_bytes((root / 'mods/workspace-chrome' / name).read_bytes()
+                                           if (root / 'mods/workspace-chrome' / name).exists()
+                                           else b'{"place":"none"}\n' if name == 'mod.json'
+                                           else (root / 'tests/fixtures/herdr-v0.1.16/workspace-chrome.js').read_bytes())
+            run = lambda: subprocess.run([sys.executable, '-B', str(root / 'refresh-mod-clones.py'),
+                                          '--home', str(home), '--only', 'workspace-chrome', '--no-color'],
+                                         capture_output=True, text=True)
+            first = run()
+            self.assertEqual((first.returncode, first.stderr), (0, ''), first.stdout)
+            clone = home / 'mods/workspace-chrome-green'
+            self.assertTrue((clone / 'providers.js').exists())
+            (clone / 'nan-credits.js').write_bytes(b'// stale helper from before the rename\n')
+            second = run()
+            self.assertEqual((second.returncode, second.stderr), (0, ''), second.stdout)
+            self.assertIn('refreshed', second.stdout)
+            self.assertFalse((clone / 'nan-credits.js').exists(), 'the retired helper goes away')
+            self.assertTrue((clone / 'providers.js').exists())

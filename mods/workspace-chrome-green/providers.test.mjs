@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { AGENT_DIRS, CREDITS_URL, CREDITS_URLS, REMOTE_PROBE, activeId, claudeFromUsage, codexAccount, codexFromUsage, count, creditColor, creditName, creditNumbers, creditPercent, creditPercentText, creditsFromUsage, creditsLabel, creditsTooltip, creditsUrl, due, fetchClaudeUsage, fetchCodexUsage, fetchCredits, fetchProviders, jwtAccountId, localProviders, machineOrder, nanKey, nanKeyFrom, openUrlArgv, panelNum, providersFromStore, pythonOrder, readingTitle, readingTooltip, readingsFromAnswers, remoteCredits, resetsText, sameCredits, sameReading } from './nan-credits.js';
+import { AGENT_DIRS, CREDITS_URL, CREDITS_URLS, REMOTE_PROBE, activeId, claudeFromUsage, codexAccount, codexFromUsage, count, creditColor, creditName, creditNumbers, creditPercent, creditPercentText, creditsFromUsage, creditsLabel, creditsTooltip, creditsUrl, due, fetchClaudeUsage, fetchCodexUsage, fetchCredits, fetchProviders, jwtAccountId, localProviders, machineOrder, nanKey, nanKeyFrom, openUrlArgv, panelNum, providersFromStore, pythonOrder, readingTitle, readingTooltip, readingsFromAnswers, remoteCredits, resetsText, sameCredits, sameReading } from './providers.js';
 
 test('count groups thousands', () => {
   assert.equal(count(14000), '14,000');

@@ -671,8 +671,8 @@ comando de abrir URL: `cmd /c start "" <url>` en Windows, `open` en macOS, `xdg-
 ver `openUrlArgv`). El enlace es invisible: sin fondo ni cambio de color al pasar el puntero, el
 bloque se ve igual que siempre.
 
-La lógica pura vive en `mods/workspace-chrome-green/nan-credits.js` (se instala junto a `main.js`
-por `PROBE_FILES`) y se prueba con `node --test mods/workspace-chrome-green/nan-credits.test.mjs`;
+La lógica pura vive en `mods/workspace-chrome-green/providers.js` (se instala junto a `main.js`
+por `PROBE_FILES`) y se prueba con `node --test mods/workspace-chrome-green/providers.test.mjs`;
 `main.js` solo orquesta `init`, el timer, las pestañas y el panel. Volver atrás es sacar las reglas
 del bloque en `RULES["workspace-chrome"]`, correr `python3 tools/sync-refresh-bundle.py` y
 `python3 -m unittest discover -s tests`.
