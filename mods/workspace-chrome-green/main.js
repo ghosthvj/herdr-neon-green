@@ -99,7 +99,7 @@ export default class WorkspaceChrome extends View {
         return Tab.new(`provider-tab-${id}`).selected(here).flex_1().h(24).gap(5).items_center().justify_center()
           .rounded(6).text_size(11.5).cursor_pointer()
           .on_click((_e, cx) => { this.activeTab = id; setShared(CREDITS_ACTIVE, id); cx.notify(); })
-          .when(here, el => el.bg(t.raised).border(1).border_color(t.line).text_color(t.foreground))
+          .when(here, el => el.bg(t.raised).border(1).border_color(t.border).text_color(t.foreground))
           .when(!here, el => el.text_color(t.dim))
           .child(mark)
           .child(div().child(names[id]));

@@ -1980,7 +1980,10 @@ class RefreshCreditsFooter(unittest.TestCase):
         self.assertNotIn('.role("tab")', text)
         self.assertIn('const ids = ["nan", "codex", "claude"].filter(id => Boolean(readings[id]));', text)
         self.assertIn('.on_click((_e, cx) => { this.activeTab = id; setShared(CREDITS_ACTIVE, id); cx.notify(); })', text)
-        self.assertIn('.when(here, el => el.bg(t.raised).border(1).border_color(t.line).text_color(t.foreground))', text)
+        self.assertIn('.when(here, el => el.bg(t.raised).border(1).border_color(t.border).text_color(t.foreground))', text)
+        # theme() has no `line` colour: border_color(t.line) passed nil and the whole view
+        # failed to re-render ("expected a string, got nil").
+        self.assertNotIn('t.line', text)
 
     def test_the_provider_panel_keeps_one_height_for_every_provider(self):
         # The tallest provider (Claude with Opus: header + three windows) must not clip:
