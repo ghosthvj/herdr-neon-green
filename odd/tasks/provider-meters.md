@@ -57,14 +57,14 @@ and the active provider's meters below it. Design spec: `design/provider-meters/
 
 - T1 — data layer in `mods/workspace-chrome-green/nan-credits.js` (S3, S4, S5, S6): provider
   detection from the auth store, per-provider fetch + normalisation, active-provider selection,
-  tests in `nan-credits.test.mjs` — commit:
+  tests in `nan-credits.test.mjs` — commit: d46410e
 - T2 — remote probe multi-provider (S6): `REMOTE_PROBE` returns all providers' raw answers; node
-  tests against a local HTTP server — commit:
+  tests against a local HTTP server — commit: d46410e
 - T3 — clone UI + layout (S2, S5, S7): `refresh-mod-clones.py` `CREDITS_METHODS` renders tabs and
   the active panel, icons `mods/workspace-chrome-green/{openai,anthropic}.svg` via `PROBE_FILES`,
   `layouts/my-green.json` `sidebar-footer` height, reference clone regenerated, python tests —
-  commit:
-- T4 — docs (`docs/guia-tecnica.md`, `README.md`), bundle sync, full suites — commit:
+  commit: 9bee590
+- T4 — docs (`docs/guia-tecnica.md`, `README.md`), bundle sync, full suites — commit: 9bee590
 
 ## Log
 
@@ -76,3 +76,5 @@ and the active provider's meters below it. Design spec: `design/provider-meters/
   resolved, then propagated to 01 and 02).
 - L3 (handoff, verbatim): "Implement the design artboard design/provider-meters/03-pestanas-con-medidores.html"
   — chose artboard 03 ("Pestañas con medidores") over 01 and 02.
+
+- L4 (verification, this session): node --test 36/36; python unittest 140 OK (6 skipped); sync-refresh-bundle --check clean; standalone install parses with nan-credits.js, nan.png, openai.svg, anthropic.svg. Slice boundary: 2 commits, 1692 authored lines — larger than the ~400-line unit (UI + data layer shipped together because the widget is one behavior); delivery shape (single PR or chained) left to the human. Handoff implemented without previewUrl (app runs on the user's Windows box).
