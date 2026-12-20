@@ -17,6 +17,8 @@ SOURCES = (
     'mods/tabs-green/main.js',
     'mods/workspace-chrome-green/nan-credits.js',
     'mods/workspace-chrome-green/nan.png',
+    'mods/workspace-chrome-green/openai.svg',
+    'mods/workspace-chrome-green/anthropic.svg',
     'mods/workspace-status-green/metrics.py',
     'layouts/my-green.json',
     'themes/verde-neon-cyber.json', 'themes/verde-neon-elegant.json',

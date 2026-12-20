@@ -40,7 +40,7 @@ de configuración.
 | `layouts/my-green.json` | Layout propio clonado de `main`: marco de pane con foco de 2 px y el panel de agents apuntando al mod clonado | Opcional — ver abajo |
 | `mods/agents-green/` | Clon del mod `agents`: fondo en `surface`, fila enfocada en `raised`, la rosa de gentle-shell, un tercer modo de orden, `Zones`, y el sondeo de subagentes de Gentle Shell (`activity-probe.js`) | Opcional — requiere el layout |
 | `mods/spaces-green/` | Clon del mod `spaces`: fondo en `surface` y cada space como **tarjeta** de tres líneas — chip de color, rama con `↑/↓` y el agente que lo trabaja—, con borde de estado a la izquierda y separadores de máquina en versalitas. Activo en `raised` | Opcional — requiere el layout |
-| `mods/workspace-chrome-green/` | Clon del mod `workspace-chrome`: brand (el logo de **ghosthvj**) y footer (Settings / Add machine) en `surface`, más la fila de **créditos de NaN** arriba de Settings | Opcional — requiere el layout |
+| `mods/workspace-chrome-green/` | Clon del mod `workspace-chrome`: brand (el logo de **ghosthvj**) y footer (Settings / Add machine) en `surface`, más el bloque de **medidores de proveedores** (pestañas NaN / Codex / Claude y el panel del activo) arriba de Settings | Opcional — requiere el layout |
 | `mods/workspace-status-green/` | Clon del mod `workspace-status`: la barra inferior suma `CPU · Memory · Disk` del equipo del space justo después del nombre de la máquina y cierra el grupo de la izquierda con la carpeta —máquina │ carga │ rama + agentes │ carpeta, con un filete de 1 px entre grupos—, refrescado cada 5 s. Solo el hint de la paleta queda a la derecha | Opcional — requiere el layout |
 | — (no incluidos) | Mods de terceros [better-files](https://github.com/munza/herdr-mods/tree/main/better-files) y [better-changes](https://github.com/munza/herdr-mods/tree/main/better-changes) (Apache-2.0): árbol de archivos y panel Git. No se copian acá, se instalan desde su repo | Opcional — requiere el layout, ver abajo |
 | `mods/tabs-green/` | Clon del mod `tabs`: agrega el botón **GitHub** después de `Changes` y antes de los controles de ventana, reusando el ícono del mod upstream | Opcional — requiere el layout |
@@ -590,62 +590,92 @@ original, para que un `diff` contra el mod de Herdr muestre sólo estas líneas.
 `mods/` originales son de Herdr y se reemplazan en cada arranque; las copias `-green/` son tuyas y no
 se tocan. Volver atrás es cambiar los cinco nombres en `layouts/my-green.json`.
 
-#### Los créditos de NaN (`workspace-chrome-green`)
+#### Los medidores de proveedores (`workspace-chrome-green`)
 
-Arriba de **Settings** va el bloque de créditos (diseño `design/credits-footer/01-barra-con-rotulo`):
-una línea de 11.5 px con el isotipo de NaN (`nan.png`, 20 px — el bloque de créditos mide 40, así
-que entra sin cambiar el alto del pie: 20 + 5 + 3 = 28; es el apple-touch-icon de 180 px de
-`nan.builders` escalado a 40 px con Lanczos, **RGBA** —el fondo queda transparente, sin el cuadro
-opaco del favicon— y un leve lift de RGB con `lutrgb`; el `eq` de ffmpeg pisaba el alfa) y solo
-`NaN` a la izquierda (sin `credits` ni `sin saldo`, que rompían la línea), `5,640 / 14,000` a la
-derecha, y debajo una barra de 3 px con el porcentaje usado y su cifra redondeada al final en la
-misma línea (`40%`, `flex_1` para la barra y `flex_none` para el número), dentro de
-`Progress`/`ProgressTrack`/`ProgressIndicator` de `gpui-base` para que un lector de pantalla anuncie
-el porcentaje. La barra y su cifra cambian de color con el tramo (`creditColor`): verde (`t.accent`)
-hasta el 50 %, amarillo en 70 % (`t.blocked`), naranja `#FF8A00` en 85 % y el rojo del tema
-(`t.ansi1`) en 100 %; `frozen` va en rojo aunque el número no llegue a 100.
-Agotado o `frozen`, el tooltip lo dice (estado, packs y renovación). En el rail colapsado quedan la
-barra de 32 px y un punto del color del tramo, con el tooltip completo. Un filete de 1 px (`creditDivider`, `t.border`) separa los créditos
-de Settings y se dibuja solo cuando hay lectura; cruza todo el ancho interior del pie (el bloque de
-créditos conserva su `px 8`, así que la barra de progreso queda más angosta que el filete, como en
-el artboard). Su aire es mayor arriba (pt 6: la barra no queda pegada al filete) que abajo (pb 4,
-más el propio aire de la fila). El
-bloque mide 48 px (con 8 de aire arriba para despegarlo de la línea del pie) y el filete 11
-(6 + 1 + 4), así que el pie (`sidebar-footer` en `layouts/my-green.json`) pasó de 69 a **127 px**
-(4 + 48 + 11 + 28 + 28 + 8); con 69 se cortaba Add machine.
+Arriba de **Settings** va el bloque de proveedores (diseño `design/provider-meters/03-pestanas-con-medidores`):
+una **tira de pestañas** —una por proveedor de Pi con lectura: NaN, Codex (OpenAI) y Claude
+(Anthropic)— y debajo el **panel del proveedor activo** con todas las ventanas que reporta. Las
+pestañas son botones reales (`role("tab")`, `accessibility_selected`), con la marca real de cada
+proveedor: el isotipo de NaN (`nan.png`, el apple-touch-icon de 180 px escalado a 40 px con Lanczos,
+**RGBA** —fondo transparente, sin el cuadro opaco del favicon—) y los paths de simple-icons v14 de
+OpenAI y Anthropic (`openai.svg`, `anthropic.svg`: SVG de un solo color para que `svg()` los tienda
+con el tinte del tema). La pestaña activa va levantada (`t.raised` + filete) y guarda la elección en
+`shared("nan.credits.active")`; el panel es el enlace a la página de uso del proveedor, sin fondo al
+pasar el puntero. El panel trae un encabezado (título + cifra: `NaN credits  5,656 / 14,000`,
+`Codex · Plus  resets 21:30`, `Claude  resets 18:00`) y una fila de barra por ventana, cada una con
+su etiqueta (`5 h`, `semana`, y `Opus` solo si la cuenta la reporta), su porcentaje y su color.
+
+Las barras y su cifra cambian de color con el mismo tramo de siempre (`creditColor`): verde
+(`t.accent`) hasta el 50 %, amarillo en 70 % (`t.blocked`), naranja `#FF8A00` en 85 % y el rojo del
+tema (`t.ansi1`) en 100 %; un 91 % ya lee rojo. `frozen` de NaN va en rojo aunque el número no
+llegue a 100. Agotado o `frozen`, el tooltip lo dice (estado, packs y renovación). En el rail
+colapsado quedan la barra de 32 px y un punto del color del **proveedor activo**, con el tooltip
+completo, y abre la página de ese proveedor. Un filete de 1 px (`creditDivider`, `t.border`) separa
+el bloque de Settings; se dibuja solo mientras al menos un proveedor tenga lectura, igual que el
+bloque, y cruza todo el ancho interior del pie (el bloque conserva su `px 8`, así que la barra de
+progreso queda más angosta que el filete, como en el artboard).
+
+El pie (`sidebar-footer` en `layouts/my-green.json`) pasó de 127 a **189 px**: 4 pt + 30 de
+pestañas (6 pt + 24) + 80 de panel + 11 de filete (6 + 1 + 4) + 28 Settings + 28 Add machine +
+8 pb. El panel tiene alto fijo (80 px: 4 + encabezado 15 + hasta tres ventanas de 4 + 15 + 4) para
+el caso más alto —Claude con Opus—, así que cambiar de pestaña no mueve Settings y ninguna ventana
+se corta; las pestañas son `Tabs`/`Tab` de `gpui-base` (roles de tab y estado `selected`) y
+`role("tab")`/`accessibility_selected` no existen en `gpui-kit`.
 
 El tamaño 11.5 se pide como `text_size(9.5)`: el bump de +2 px de los clones de sidebar
 (`SIZE_MAP`) lo convierte en 11.5, igual que el diseño.
 
-Los datos salen de `GET https://api.nan.builders/v1/usage?start_date=<hoy>&end_date=<hoy>`, que
-devuelve `credits` del período de facturación actual (`allowance`, `used`, `remaining`,
-`pack_credits`, `frozen`, `period_start`/`period_end`) sin importar la ventana pedida. El endpoint
-tiene su propio límite de 30 consultas por minuto por miembro, así que el mod consulta **una vez
-por minuto** (`CREDITS_TICK = 60000`) y comparte la lectura entre las dos copias del mod (brand y
-footer) por `shared("nan.credits")`: si la lectura no cambió, no escribe ni redibuja.
+Los datos salen de tres endpoints, todos **GET** y JSON, y se consultan **una vez por minuto**
+(`CREDITS_TICK = 60000`), compartiendo las lecturas entre las dos copias del mod (brand y footer):
 
-La key es **la de Pi**, la misma con la que corre la sesión: el mod la lee con `readTextFile` de
-`~/.gentle-shell/agent/auth.json` (o `~/.pi/agent/auth.json`, el primero que exista), del proveedor
-`nan`, y no la escribe, imprime ni guarda. Una key `!comando` (gestor de secretos) se deja pasar:
-el mod no la resuelve. Si Pi corre en una **máquina de Herdr** (Add machine, por SSH) y la ventana
-en Windows, el mod ejecuta un probe Python embebido (`REMOTE_PROBE`, stdlib) con `exec(python,
-["-c", REMOTE_PROBE], { on: machine })` sobre las máquinas de `machines()`: el probe lee la key y
-consulta `/v1/usage` **ahí**, e imprime solo el objeto `credits`; la key nunca cruza. La ruta que
-responde (`machine` e intérprete: `python3` y si no `python`) queda en `shared("nan.credits.route")`
-y se prueba primero en el tick siguiente. Mientras no haya lectura —o si la API falla— la fila no se
-dibuja; ante un error queda la última lectura en pantalla.
+- **NaN**: `GET https://api.nan.builders/v1/usage?start_date=<hoy>&end_date=<hoy>` con la key como
+  `Authorization: Bearer`. Devuelve `credits` del período de facturación actual (`allowance`,
+  `used`, `remaining`, `pack_credits`, `frozen`, `period_start`/`period_end`) sin importar la
+  ventana pedida. La lectura vive en `shared("nan.credits")`.
+- **Codex** (OAuth de `openai-codex` o `openai`): `GET https://chatgpt.com/backend-api/wham/usage`
+  con `Authorization: Bearer <access>` y `ChatGPT-Account-Id` (del campo `account_id`/`accountId`
+  de la credencial, o decodificado del claim `["https://api.openai.com/auth"].chatgpt_account_id`
+  del JWT). Devuelve `plan_type` y `rate_limit.primary_window` (5 h) y `secondary_window` (semana),
+  cada una con `used_percent` y `resets_at`.
+- **Claude** (OAuth de `anthropic`): `GET https://api.anthropic.com/api/oauth/usage` con
+  `Authorization: Bearer <access>` y `anthropic-beta: oauth-2025-04-20`. Devuelve `five_hour`,
+  `seven_day` y `seven_day_opus` (anulable), cada una con `utilization` y `resets_at`.
 
-El bloque es un enlace al dashboard de NaN (`https://cloud.nan.builders/dashboard`, `CREDITS_URL`):
-`role("link")`, `cursor_pointer` y `on_click` que lo abre en el navegador de la ventana con `exec`
-(herdr no tiene comando de abrir URL: `cmd /c start "" <url>` en Windows, `open` en macOS,
-`xdg-open` en Linux; ver `openUrlArgv`). El enlace es invisible: sin fondo ni cambio de color al
-pasar el puntero, el bloque se ve igual que siempre.
+Las lecturas de Codex y Claude viven en `shared("nan.credits.other")`; si la lectura no cambió, no
+se escribe ni se redibuja (`sameCredits` / `sameReading`). Los proveedores que solo tienen una API
+key de pago por uso (`openai` / `anthropic` con `type: "api_key"`) no tienen fuente de uso y no se
+muestran.
+
+Las credenciales son **las de Pi**, las mismas con las que corre la sesión: el mod las lee con
+`readTextFile` de `~/.gentle-shell/agent/auth.json` (o `~/.pi/agent/auth.json`, el primero que
+exista) con `localProviders`/`providersFromStore`. Formas reconocidas: `{type:"api_key", key}` y
+`{type:"oauth", access, refresh, expires /* ms epoch */, ...}`. Una key `!comando` (gestor de
+secretos) se salta: el mod no la resuelve. Una entrada OAuth con `expires` vencido se salta
+también: la sesión gastada **oculta** a ese proveedor. **Nunca se refrescan tokens** —solo salen
+GETs—, así que el mod no rota el refresh token de Pi. Si Pi corre en una **máquina de Herdr**
+(Add machine, por SSH) y la ventana en Windows, el mod ejecuta un probe Python embebido
+(`REMOTE_PROBE`, stdlib) con `exec(python, ["-c", REMOTE_PROBE], { on: machine })` sobre las
+máquinas de `machines()`: el probe lee las credenciales y consulta los tres endpoints **ahí**, e
+imprime todas las respuestas crudas en un solo JSON `{"nan": …, "codex": …, "claude": …}`; ninguna
+credencial cruza (S6: el módulo normaliza ambas fuentes con las mismas funciones,
+`readingsFromAnswers`). La ruta que responde (`machine` e intérprete: `python3` y si no `python`)
+queda en `shared("nan.credits.route")` y se prueba primero en el tick siguiente. Mientras no haya
+ninguna lectura —o si todas las APIs fallan— el bloque no se dibuja; ante un error de un
+proveedor, ese proveedor desaparece y los demás siguen.
+
+El bloque de cada proveedor es un enlace a su página de uso (`creditsUrl`):
+`https://cloud.nan.builders/dashboard` para NaN (`CREDITS_URL`), `https://chatgpt.com/codex/
+settings/usage` para Codex y `https://claude.ai/settings/usage` para Claude. `role("link")`,
+`cursor_pointer` y `on_click` lo abren en el navegador de la ventana con `exec` (herdr no tiene
+comando de abrir URL: `cmd /c start "" <url>` en Windows, `open` en macOS, `xdg-open` en Linux;
+ver `openUrlArgv`). El enlace es invisible: sin fondo ni cambio de color al pasar el puntero, el
+bloque se ve igual que siempre.
 
 La lógica pura vive en `mods/workspace-chrome-green/nan-credits.js` (se instala junto a `main.js`
 por `PROBE_FILES`) y se prueba con `node --test mods/workspace-chrome-green/nan-credits.test.mjs`;
-`main.js` solo orquesta `init`, el timer y la fila. Volver atrás es sacar la regla de la fila en
-`RULES["workspace-chrome"]`, correr `python3 tools/sync-refresh-bundle.py` y `python3 -m unittest
-discover -s tests`.
+`main.js` solo orquesta `init`, el timer, las pestañas y el panel. Volver atrás es sacar las reglas
+del bloque en `RULES["workspace-chrome"]`, correr `python3 tools/sync-refresh-bundle.py` y
+`python3 -m unittest discover -s tests`.
 
 #### La barra de estado (`workspace-status-green`)
 
