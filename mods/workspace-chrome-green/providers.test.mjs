@@ -273,7 +273,7 @@ test('the url env overrides reach the session providers, the way NAN_USAGE_URL d
 
 test('each provider panel names itself, its plan and the window resets', () => {
   const nan = creditsFromUsage({ credits: { allowance: 14000, used: 5640 } });
-  assert.equal(readingTitle(nan), 'NaN credits');
+  assert.equal(readingTitle(nan), 'Credits');
   assert.equal(panelNum(nan), '5,640 / 14,000');
   const codex = codexFromUsage({ plan_type: 'plus', rate_limit: { primary_window: { used_percent: 62, resets_at: '2026-02-14T21:30:00Z' } } });
   assert.equal(readingTitle(codex), 'Codex · Plus');

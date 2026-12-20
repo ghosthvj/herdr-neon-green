@@ -293,10 +293,10 @@ export function creditsTooltip(c) {
   return parts.join(" \u00b7 ");
 }
 
-// The panel's header title: "NaN credits", "Codex · Plus" or "Claude" (S4).
+// The panel's header title: "Credits", "Codex · Plus" or "Claude" (S4, design comment 5v4oehak).
 export function readingTitle(r) {
   if (!r) return "";
-  if (r.kind === "nan") return "NaN credits";
+  if (r.kind === "nan") return "Credits";
   if (r.kind === "codex") {
     return r.plan ? `Codex \u00b7 ${r.plan.charAt(0).toUpperCase()}${r.plan.slice(1)}` : "Codex";
   }

@@ -601,7 +601,7 @@ proveedor: el isotipo de NaN (`nan.png`, el apple-touch-icon de 180 px escalado 
 OpenAI y Anthropic (`openai.svg`, `anthropic.svg`: SVG de un solo color para que `svg()` los tienda
 con el tinte del tema). La pestaña activa va levantada (`t.raised` + filete) y guarda la elección en
 `shared("nan.credits.active")`; el panel es el enlace a la página de uso del proveedor, sin fondo al
-pasar el puntero. El panel trae un encabezado (título + cifra: `NaN credits  5,656 / 14,000`,
+pasar el puntero. El panel trae un encabezado (título + cifra: `Credits  5,656 / 14,000`,
 `Codex · Plus  resets 21:30`, `Claude  resets 18:00`) y una fila de barra por ventana, cada una con
 su etiqueta (`5 h`, `semana`, y `Opus` solo si la cuenta la reporta), su porcentaje y su color.
 
