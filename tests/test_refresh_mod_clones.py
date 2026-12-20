@@ -1979,19 +1979,31 @@ class RefreshCreditsFooter(unittest.TestCase):
         self.assertNotIn('.accessibility_selected(', text)
         self.assertNotIn('.role("tab")', text)
         self.assertIn('const ids = ["nan", "codex", "claude"].filter(id => Boolean(readings[id]));', text)
-        self.assertIn('.on_click((_e, cx) => { this.activeTab = id; setShared(CREDITS_ACTIVE, id); cx.notify(); })', text)
+        self.assertIn('.on_click((_e, cx) => { this.activeTab = id; setShared(CREDITS_ACTIVE, id); this.fitFooter(readings, id); cx.notify(); })', text)
         self.assertIn('.when(here, el => el.bg(t.raised).border(1).border_color(t.border).text_color(t.foreground))', text)
         # theme() has no `line` colour: border_color(t.line) passed nil and the whole view
         # failed to re-render ("expected a string, got nil").
         self.assertNotIn('t.line', text)
 
-    def test_the_provider_panel_keeps_one_height_for_every_provider(self):
-        # The tallest provider (Claude with Opus: header + three windows) must not clip:
-        # 4 + 15 + 3 x (4 + 15) + 4 = 80 px, the same panel height for NaN's single bar.
+    def test_the_panel_and_the_footer_follow_the_active_providers_rows(self):
+        # The panel is as tall as its rows (8 + 15 + 19 x rows) and the footer block is
+        # resized with it (132 + 19 x rows; rail 100; no reading 69), so NaN stays compact
+        # like the artboard and Claude's three windows never clip. child() takes one
+        # argument: the bars go through children(), or they are silently dropped.
         text = self.patched()
-        self.assertIn('.id("provider-panel").w_full().h(80).justify_center().pt(4).px(8).pb(4).gap(4)', text)
+        self.assertIn('const panelPx = 8 + 15 + 19 * Math.max(1, windows.length);', text)
+        self.assertIn('.id("provider-panel").w_full().h(panelPx).justify_center().pt(4).px(8).pb(4).gap(4)', text)
+        self.assertIn('.children([head, ...bars]);', text)
+        self.assertNotIn('.child(head, ...bars)', text)
         self.assertIn('return h_flex().w_full().h(15).items_center().gap(8)', text)
         self.assertIn('const head = h_flex().w_full().h(15).items_center().text_size(11.5)', text)
+        self.assertIn('return id === "nan" ? 1 : (r.windows?.length ?? 0);', text)
+        self.assertIn('if (!rows) return 69;', text)
+        self.assertIn('if (narrow()) return 100;', text)
+        self.assertIn('return 132 + 19 * rows;', text)
+        self.assertIn('run("layout.resize", { id: "sidebar-footer", px });', text)
+        self.assertIn('this.fitFooter(all, activeId(all, this.activeTab));', text)
+        self.assertIn('this.activeTab = id; setShared(CREDITS_ACTIVE, id); this.fitFooter(readings, id); cx.notify();', text)
 
     def test_each_tab_carries_the_real_mark(self):
         # S2/L2: the real marks -- the NaN PNG and the simple-icons paths for OpenAI and

@@ -300,6 +300,7 @@ CREDITS_METHODS = """  init(_props, cx) {
     this.nanReadings = shared(CREDITS_KEY) ?? null;
     this.otherReadings = shared(CREDITS_OTHER) ?? {};
     this.activeTab = shared(CREDITS_ACTIVE) ?? null;
+    this.fitFooter(this.allReadings(), activeId(this.allReadings(), this.activeTab));
     this.refreshCredits(cx);
     cx.timer.every(CREDITS_TICK, cx => this.refreshCredits(cx));
   }
@@ -333,6 +334,8 @@ CREDITS_METHODS = """  init(_props, cx) {
       const nan = next.nan ?? null;
       const others = {};
       for (const id of ["codex", "claude"]) if (next[id]) others[id] = next[id];
+      const all = nan ? { nan, ...others } : { ...others };
+      this.fitFooter(all, activeId(all, this.activeTab));
       const changed = (nan ? !sameCredits(this.nanReadings, nan) : Boolean(this.nanReadings))
         || ["codex", "claude"].some(id => !sameReading(this.otherReadings[id], others[id]));
       if (!changed) return;
@@ -368,7 +371,7 @@ CREDITS_METHODS = """  init(_props, cx) {
           : svg(marks[id]).size(14).flex_none().text_color(here ? t.foreground : t.dim);
         return Tab.new(`provider-tab-${id}`).selected(here).flex_1().h(24).gap(5).items_center().justify_center()
           .rounded(6).text_size(9.5).cursor_pointer()
-          .on_click((_e, cx) => { this.activeTab = id; setShared(CREDITS_ACTIVE, id); cx.notify(); })
+          .on_click((_e, cx) => { this.activeTab = id; setShared(CREDITS_ACTIVE, id); this.fitFooter(readings, id); cx.notify(); })
           .when(here, el => el.bg(t.raised).border(1).border_color(t.border).text_color(t.foreground))
           .when(!here, el => el.text_color(t.dim))
           .child(mark)
@@ -404,12 +407,40 @@ CREDITS_METHODS = """  init(_props, cx) {
       .child(div().text_color(t.muted).child(readingTitle(r)))
       .when(Boolean(num), el => el.child(div().flex_1()))
       .when(Boolean(num), el => el.child(div().text_color(t.foreground).child(num)));
-    // The panel keeps one height for every provider — header plus up to three windows
-    // (Claude's 5 h, week and Opus): 4 + 15 + 3 x (4 + 15) + 4 = 80 px — so switching
-    // tabs never moves Settings and the tallest provider does not clip.
-    return v_flex().id("provider-panel").w_full().h(80).justify_center().pt(4).px(8).pb(4).gap(4).cursor_pointer().role("link")
+    // The panel is as tall as its rows — pt 4 + header 15 + rows of 15 with gap 4 + pb 4
+    // — and the footer block follows it (fitFooter), so NaN keeps the artboard's compact
+    // height and Claude's three windows still fit. child() takes one argument: the bars
+    // go through children().
+    const panelPx = 8 + 15 + 19 * Math.max(1, windows.length);
+    return v_flex().id("provider-panel").w_full().h(panelPx).justify_center().pt(4).px(8).pb(4).gap(4).cursor_pointer().role("link")
       .on_click(() => this.openCredits(on)).tooltip(tip)
-      .child(head, ...bars);
+      .children([head, ...bars]);
+  }
+
+  // Rows a provider's panel draws: NaN one bar (credits), the session providers their
+  // reported windows.
+  panelRowCount(id, r) {
+    if (!r) return 0;
+    return id === "nan" ? 1 : (r.windows?.length ?? 0);
+  }
+
+  // The footer block (id `sidebar-footer` in the layout) is a fixed px height: tabs 30
+  // (pt 6 + h 24) + panel (8 + 15 + 19 * rows) + divider 11 + Settings 28 + Add machine
+  // 28 + footer pt 4 pb 8. The collapsed rail has its own short block (21) and, with no
+  // reading, the two menu rows alone take 69 px as before the meters.
+  footerHeight(rows) {
+    if (!rows) return 69;
+    if (narrow()) return 100;
+    return 132 + 19 * rows;
+  }
+
+  // Resizes the shown layout's footer block when the active provider's row count
+  // changes, so the panel never clips and the NaN view stays as compact as the artboard.
+  fitFooter(all, on) {
+    const px = this.footerHeight(on ? this.panelRowCount(on, all[on]) : 0);
+    if (this.footerPx === px) return;
+    this.footerPx = px;
+    run("layout.resize", { id: "sidebar-footer", px });
   }
 
   // The NaN reading under its old name (the shared cache and the rail dot keep working)

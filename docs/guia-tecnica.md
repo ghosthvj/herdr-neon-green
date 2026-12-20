@@ -615,12 +615,15 @@ el bloque de Settings; se dibuja solo mientras al menos un proveedor tenga lectu
 bloque, y cruza todo el ancho interior del pie (el bloque conserva su `px 8`, así que la barra de
 progreso queda más angosta que el filete, como en el artboard).
 
-El pie (`sidebar-footer` en `layouts/my-green.json`) pasó de 127 a **189 px**: 4 pt + 30 de
-pestañas (6 pt + 24) + 80 de panel + 11 de filete (6 + 1 + 4) + 28 Settings + 28 Add machine +
-8 pb. El panel tiene alto fijo (80 px: 4 + encabezado 15 + hasta tres ventanas de 4 + 15 + 4) para
-el caso más alto —Claude con Opus—, así que cambiar de pestaña no mueve Settings y ninguna ventana
-se corta; las pestañas son `Tabs`/`Tab` de `gpui-base` (roles de tab y estado `selected`) y
-`role("tab")`/`accessibility_selected` no existen en `gpui-kit`.
+El panel tiene el alto de sus filas (8 + 15 + 19 × filas: barra, encabezado y filas de 15 con gap
+4) y el bloque `sidebar-footer` del layout lo acompaña con `run("layout.resize", { id:
+"sidebar-footer", px })` (`fitFooter`): 132 + 19 × filas → **151 px** con NaN (una fila, como el
+artboard), 170 con dos ventanas y **189 px** con las tres de Claude; en el rail colapsado 100 y sin
+lecturas 69 (solo Settings y Add machine). El layout arranca en 189 (el máximo) y el mod lo ajusta
+al leer. Las barras del panel van por `.children([head, ...bars])`: `child()` de `gpui-kit` toma un
+solo argumento y con `.child(head, ...bars)` las barras se caían sin error. Las pestañas son
+`Tabs`/`Tab` de `gpui-base` (roles de tab y estado `selected`) y `role("tab")`/`accessibility_selected`
+no existen en `gpui-kit`; el borde de la pestaña activa usa `t.border` (`theme()` no tiene `line`).
 
 El tamaño 11.5 se pide como `text_size(9.5)`: el bump de +2 px de los clones de sidebar
 (`SIZE_MAP`) lo convierte en 11.5, igual que el diseño.
