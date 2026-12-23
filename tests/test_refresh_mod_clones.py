@@ -1958,59 +1958,144 @@ class RefreshCreditsFooter(unittest.TestCase):
         text, _report, _sizes, _unknown = refresh.patch_base(self.shipped(), 'workspace-chrome')
         return text
 
-    def test_the_footer_draws_the_credits_row_above_settings(self):
+    def test_the_footer_draws_the_credits_block_above_settings(self):
+        # design/provider-meters, artboard 03 ("Pestanas con medidores"): the tab strip
+        # and the active provider's panel ride one condition and sit above Settings.
         text = self.patched()
-        self.assertIn('.id("nan-credits")', text)
-        self.assertLess(text.index('creditRow(t, collapsed)'), text.index('row("settings"'))
+        self.assertIn('.id("nan-credits")', text, 'the collapsed rail keeps the bar + dot block')
+        self.assertIn('Tabs.new("provider-tabs")', text)
+        self.assertIn('.id("provider-panel")', text)
+        self.assertLess(text.index('creditBlock(t, collapsed)'), text.index('row("settings"'))
 
-    def test_the_row_is_a_bar_with_its_label_and_numbers(self):
-        # design/credits-footer/01-barra-con-rotulo: label on the left, numbers on the
-        # right, a 3 px bar underneath inside a Progress so a screen reader reads it.
+    def test_the_tab_strip_has_a_real_tab_per_provider_with_a_reading(self):
+        # S2/S5: gpui-base's Tabs/Tab carry the tablist/tab roles and the selected state
+        # (a plain role("tab") is not in gpui-kit's Role union); the strip draws one per
+        # provider with a reading, in NaN -> Codex -> Claude order, the active one raised.
         text = self.patched()
-        self.assertIn('import { h_flex, v_flex, Progress, ProgressTrack, ProgressIndicator } from "gpui-base";', text)
-        self.assertIn('Progress.new("nan-credits-bar").value(pct).accessibility_label(tip).flex_1()', text)
-        self.assertIn('ProgressTrack.new().w_full().h(3).rounded(2).bg(t.border)', text)
-        self.assertIn('ProgressIndicator.new().h_full().w(`${pct}%`).rounded(2).bg(tone)', text)
-        self.assertIn('.child(div().text_color(t.foreground).child(creditNumbers(c)))', text)
-        # The NaN mark rides in front of the label at 20 px: at 14 it read as a speck.
-        self.assertIn('image("mods/workspace-chrome-green/nan.png").size(20)', text)
-        self.assertLess(text.index('nan.png'), text.index('creditName(c)'))
-        self.assertIn('if (!c || typeof c.used !== "number") return null;', text)
-        self.assertIn('.when(Boolean(this.creditRow(t, collapsed)), el => el.child(this.creditRow(t, collapsed)).child(this.creditDivider(t)))', text)
-        # The bumped sidebar scale maps our 9.5 to 11.5 px, as the artboard's label.
-        self.assertIn('text_size(11.5)', text)
-        self.assertNotIn('text_size(9.5)', text)
+        self.assertIn('import { h_flex, v_flex, Progress, ProgressTrack, ProgressIndicator, Tabs, Tab } from "gpui-base";', text)
+        self.assertIn('Tabs.new("provider-tabs").accessibility_label("Pi providers")', text)
+        self.assertIn('.children(ids.map(id => {', text)
+        self.assertIn('Tab.new(`provider-tab-${id}`).selected(here)', text)
+        self.assertNotIn('.accessibility_selected(', text)
+        self.assertNotIn('.role("tab")', text)
+        self.assertIn('const ids = ["nan", "codex", "claude"].filter(id => Boolean(readings[id]));', text)
+        self.assertIn('.on_click((_e, cx) => { this.activeTab = id; setShared(CREDITS_ACTIVE, id); this.fitFooter(readings, id); cx.notify(); })', text)
+        self.assertIn('.when(here, el => el.bg(t.raised).border(1).border_color(t.border).text_color(t.foreground))', text)
+        # theme() has no `line` colour: border_color(t.line) passed nil and the whole view
+        # failed to re-render ("expected a string, got nil").
+        self.assertNotIn('t.line', text)
 
-    def test_the_clone_asks_once_a_minute_and_keeps_the_reading_shared(self):
+    def test_the_panel_and_the_footer_follow_the_active_providers_rows(self):
+        # The panel is as tall as its rows (8 + 15 + 19 x rows) and the footer block is
+        # resized with it (132 + 19 x rows; rail 100; no reading 69), so NaN stays compact
+        # like the artboard and Claude's three windows never clip. child() takes one
+        # argument: the bars go through children(), or they are silently dropped.
+        text = self.patched()
+        self.assertIn('const panelPx = 8 + 15 + 19 * Math.max(1, windows.length);', text)
+        self.assertIn('.id("provider-panel").w_full().h(panelPx).justify_center().pt(4).px(8).pb(4).gap(4)', text)
+        self.assertIn('.children([head, ...bars]);', text)
+        self.assertNotIn('.child(head, ...bars)', text)
+        self.assertIn('return h_flex().w_full().h(15).items_center().gap(8)', text)
+        self.assertIn('const head = h_flex().w_full().h(15).items_center().text_size(11.5)', text)
+        self.assertIn('return id === "nan" ? 1 : (r.windows?.length ?? 0);', text)
+        self.assertIn('if (!rows) return 69;', text)
+        self.assertIn('if (narrow()) return 100;', text)
+        self.assertIn('return 132 + 19 * rows;', text)
+        self.assertIn('run("layout.resize", { id: "sidebar-footer", px });', text)
+        self.assertIn('this.fitFooter(all, activeId(all, this.activeTab));', text)
+        self.assertIn('this.activeTab = id; setShared(CREDITS_ACTIVE, id); this.fitFooter(readings, id); cx.notify();', text)
+
+    def test_each_tab_carries_the_real_mark(self):
+        # S2/L2: the real marks -- the NaN PNG and the simple-icons paths for OpenAI and
+        # Anthropic, single-colour SVGs so svg() masks them to the theme's tint.
+        text = self.patched()
+        self.assertIn('nan: "mods/workspace-chrome-green/nan.png"', text)
+        self.assertIn('codex: "mods/workspace-chrome-green/openai.svg"', text)
+        self.assertIn('claude: "mods/workspace-chrome-green/anthropic.svg"', text)
+        for name in ('openai.svg', 'anthropic.svg'):
+            self.assertIn(name, refresh.PROBE_FILES['workspace-chrome'])
+            icon = refresh.embedded_resource(f'mods/workspace-chrome-green/{name}')
+            self.assertTrue(icon.startswith(b'<svg'), name)
+            self.assertIn(b'<path', icon, f'{name} must carry the real simple-icons path')
+            self.assertEqual(icon, (self.root / f'mods/workspace-chrome-green/{name}').read_bytes())
+
+    def test_the_panel_shows_the_active_provider_and_every_window(self):
+        # S4: header (title + figures/reset) and one labelled bar per reported window;
+        # the panel is the provider's link, without a hover background.
+        text = self.patched()
+        self.assertIn('const on = activeId(readings, this.activeTab);', text)
+        self.assertIn('.child(div().text_color(t.muted).child(readingTitle(r)))', text)
+        self.assertIn('.child(div().flex_none().text_size(11.5).text_color(tone).child(figure));', text)
+        self.assertIn('.on_click(() => this.openCredits(on)).tooltip(tip)', text)
+        self.assertIn('cursor_pointer().role("link")', text)
+        # The invisible link: no hover background on the panel.
+        self.assertNotIn('hover(s => s.bg(t.hover)).on_click(() => this.openCredits', text)
+
+    def test_the_panel_normalises_each_provider_with_the_shared_helpers(self):
+        # S6: both sources go through the same functions the local fetches use.
+        text = self.patched()
+        self.assertIn('const windows = on === "nan"', text)
+        self.assertIn('? [{ label: "", pct: creditPercent(r), resets: null }]', text)
+        self.assertIn(': r.windows ?? [];', text)
+        self.assertIn('const tone = creditColor(w.pct, t);', text)
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/providers.js').decode('utf-8')
+        self.assertIn('export function codexFromUsage', helper)
+        self.assertIn('export function claudeFromUsage', helper)
+        self.assertIn('export function readingsFromAnswers', helper)
+
+    def test_the_rail_keeps_the_bar_and_the_active_providers_dot(self):
+        # S7: collapsed, the block is the 32 px bar and a dot of the active provider's
+        # colour, and the tooltip is the full reading.
+        text = self.patched()
+        self.assertIn('if (collapsed) return this.creditRow(t);', text)
+        self.assertIn('.child(div().size(8).rounded_full().bg(tone));', text)
+        self.assertIn('Progress.new("nan-credits-bar").value(pct).accessibility_label(tip).w(32)', text)
+
+    def test_the_clone_asks_once_a_minute_and_keeps_the_readings_shared(self):
         text = self.patched()
         self.assertIn('cx.timer.every(CREDITS_TICK, cx => this.refreshCredits(cx));', text)
-        self.assertIn('this.nanCredits = shared(CREDITS_KEY) ?? null;', text)
-        self.assertIn('setShared(CREDITS_KEY, next);', text)
+        self.assertIn('this.nanReadings = shared(CREDITS_KEY) ?? null;', text)
+        self.assertIn('this.otherReadings = shared(CREDITS_OTHER) ?? {};', text)
+        self.assertIn('setShared(CREDITS_KEY, nan);', text)
+        self.assertIn('setShared(CREDITS_OTHER, others);', text)
 
-    def test_the_clone_reads_pis_own_key_and_asks_the_usage_endpoint(self):
+    def test_the_clone_reads_pis_own_credentials_and_asks_the_usage_endpoints(self):
+        # S3: the providers come from Pi's auth store (both agent folders, api_key and
+        # oauth shapes, expired entries and !command keys skipped).
         text = self.patched()
         self.assertIn('import { theme, run, props, window, shared, setShared, updates, layout, home, readTextFile, exec, machines } from "herdr";', text)
-        self.assertIn('import { CREDITS_KEY, CREDITS_URL, CREDITS_ROUTE, CREDITS_TICK, due, nanKey, fetchCredits, remoteCredits, creditColor, creditName, creditNumbers, creditPercent, creditPercentText, creditsTooltip, openUrlArgv, sameCredits } from "./nan-credits.js";', text)
-        self.assertIn('nanKey(async path => readTextFile(path), home())', text)
-        helper = refresh.embedded_resource('mods/workspace-chrome-green/nan-credits.js').decode('utf-8')
+        self.assertIn('import { CREDITS_KEY, CREDITS_OTHER, CREDITS_ACTIVE, CREDITS_ROUTE, CREDITS_TICK, due, localProviders, fetchProviders, remoteCredits, creditColor, creditPercent, creditPercentText, readingTitle, readingTooltip, panelNum, activeId, sameCredits, sameReading, creditsUrl, openUrlArgv } from "./providers.js";', text)
+        self.assertIn('localProviders(async path => readTextFile(path), home())', text)
+        self.assertIn('let next = await fetchProviders(fetch, providers);', text)
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/providers.js').decode('utf-8')
         self.assertIn('https://api.nan.builders/v1/usage?start_date=', helper)
         self.assertIn('.gentle-shell/agent', helper)
+        self.assertIn('export function providersFromStore', helper)
+        self.assertIn('entry.type !== "oauth"', helper)
+        self.assertIn('entry.expires <= now', helper)
+        self.assertIn('startsWith("!")', helper)
 
     def test_the_clone_asks_the_machine_where_pi_lives_through_herdr_core(self):
         # Pi runs in a Herdr machine (Add machine, over SSH) while the window lives on
         # Windows: the probe runs there through exec's `on` and only the figures return.
         text = self.patched()
         self.assertIn('const found = await remoteCredits(exec, machines().map(m => m.name), route);', text)
+        self.assertIn('next = found.readings;', text)
         self.assertIn('setShared(CREDITS_ROUTE, { machine: found.machine, python: found.python });', text)
-        helper = refresh.embedded_resource('mods/workspace-chrome-green/nan-credits.js').decode('utf-8')
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/providers.js').decode('utf-8')
         self.assertIn('await run(python, ["-c", REMOTE_PROBE], { on: machine, timeout: 20000 })', helper)
         self.assertNotIn('wsl.exe', helper)
+        # T2/S6: the probe answers for every provider at once, still GETs only.
+        self.assertIn('CODEX_USAGE_URL', helper)
+        self.assertIn('CLAUDE_USAGE_URL', helper)
+        self.assertNotIn('grant_type', helper, 'no token refresh: only GETs go out')
+        self.assertNotIn('oauth/token', helper)
 
     def test_the_clone_installs_the_credits_helper_it_imports(self):
-        self.assertIn('nan-credits.js', refresh.PROBE_FILES['workspace-chrome'])
-        helper = refresh.embedded_resource('mods/workspace-chrome-green/nan-credits.js')
+        self.assertIn('providers.js', refresh.PROBE_FILES['workspace-chrome'])
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/providers.js')
         self.assertEqual(helper.replace(b'\r\n', b'\n'),
-                         (self.root / 'mods/workspace-chrome-green/nan-credits.js').read_bytes().replace(b'\r\n', b'\n'))
+                         (self.root / 'mods/workspace-chrome-green/providers.js').read_bytes().replace(b'\r\n', b'\n'))
 
     def test_the_clone_installs_the_nan_favicon(self):
         # The 180 px apple-touch-icon scaled to 40x40 (shown at 20 px, crisp at 2x), RGBA
@@ -2040,37 +2125,43 @@ class RefreshCreditsFooter(unittest.TestCase):
         # The line spans the footer's inner width; the credits block keeps its px 8, so
         # its bar stays narrower than the divider, as in the artboard.
         self.assertNotIn('px(8).pt(6).pb(4)', text)
-        self.assertLess(text.index('this.creditRow(t, collapsed)).child(this.creditDivider(t))'), text.index('row("settings"'))
+        self.assertLess(text.index('this.creditBlock(t, collapsed)).child(this.creditDivider(t))'), text.index('row("settings"'))
 
-    def test_the_credits_block_links_to_the_nan_dashboard(self):
+    def test_the_credits_block_links_to_each_providers_page(self):
+        # S4: NaN opens its dashboard, Codex and Claude their own usage pages.
         text = self.patched()
         self.assertIn('.cursor_pointer().role("link")', text)
-        self.assertIn('.on_click(() => this.openCredits()).tooltip(tip)', text)
+        self.assertIn('.on_click(() => this.openCredits(on)).tooltip(tip)', text)
         # The link is invisible: no hover background, the block keeps its look.
-        self.assertNotIn('hover(s => s.bg(t.hover)).on_click(() => this.openCredits())', text)
-        self.assertIn('const { command, args } = openUrlArgv(CREDITS_URL, window()?.platform);', text)
+        self.assertNotIn('hover(s => s.bg(t.hover)).on_click(() => this.openCredits', text)
+        self.assertIn('const { command, args } = openUrlArgv(creditsUrl(id), window()?.platform);', text)
         self.assertIn('exec(command, args).catch(() => {});', text)
-        helper = refresh.embedded_resource('mods/workspace-chrome-green/nan-credits.js').decode('utf-8')
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/providers.js').decode('utf-8')
         self.assertIn('https://cloud.nan.builders/dashboard', helper)
+        self.assertIn('https://chatgpt.com/codex/settings/usage', helper)
+        self.assertIn('https://claude.ai/settings/usage', helper)
 
     def test_the_bar_and_its_percentage_share_one_line(self):
         # design part 6218991e59e3: [bar ----] [40%] on the same row; the bar takes the
-        # rest of the width (flex_1) and the figure stays at its end.
+        # rest of the width (flex_1) and the figure stays at its end. The NaN panel's
+        # single bar row shares it, and the spent NaN reading still runs the ramp to red.
         text = self.patched()
-        self.assertIn('.child(h_flex().w_full().items_center().gap(8)', text)
-        self.assertIn('Progress.new("nan-credits-bar").value(pct).accessibility_label(tip).flex_1()', text)
-        self.assertIn('.child(div().flex_none().text_size(11.5).text_color(tone).child(creditPercentText(c))));', text)
+        self.assertIn('return h_flex().w_full().h(15).items_center().gap(8)', text)
+        self.assertIn('.child(Progress.new(`provider-bar-${w.label || on}`).value(w.pct).accessibility_label(tip).flex_1()', text)
+        self.assertIn('.child(div().flex_none().text_size(11.5).text_color(tone).child(figure));', text)
         # design comment jva571fb: the bar and its figure run green -> yellow -> orange ->
-        # red with the percentage; frozen is red whatever the figure says.
+        # red with the percentage; a frozen account is red whatever the figure says.
+        self.assertIn('const tone = creditColor(w.pct, t);', text)
+        self.assertIn('const spent = r.kind === "nan" && (r.frozen || r.remaining <= 0);', text)
         self.assertIn('const tone = creditColor(spent ? 100 : pct, t);', text)
-        self.assertIn('.child(div().text_color(t.muted).child(creditName(c))))', text)
-        helper = refresh.embedded_resource('mods/workspace-chrome-green/nan-credits.js').decode('utf-8')
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/providers.js').decode('utf-8')
         self.assertIn('#FF8A00', helper)
-        self.assertIn('.id("nan-credits").w_full().h(48).pt(8)', text)
+        self.assertIn('.id("nan-credits").w_full().items_center().pt(4)', text)
 
-    def test_the_bundled_layout_gives_the_footer_room_for_the_credits_row(self):
-        # 4 pt + 48 credits + 11 divider (6 above the hairline, 1 line, 4 below) + 28 Settings
-        # + 28 Add machine + 8 pb = 127 px.
+    def test_the_bundled_layout_gives_the_footer_room_for_the_providers_block(self):
+        # Worst case (Claude with Opus, fixed panel): 4 pt + 30 tabs (6 pt + 24)
+        # + 80 panel + 11 divider (6 above the hairline, 1 line, 4 below)
+        # + 28 Settings + 28 Add machine + 8 pb = 189 px.
         import json
 
         data = json.loads(refresh.embedded_resource('layouts/my-green.json').decode('utf-8'))
@@ -2085,8 +2176,37 @@ class RefreshCreditsFooter(unittest.TestCase):
                 walk(child)
 
         walk(data)
-        self.assertEqual(found.get('px'), 127)
+        self.assertEqual(found.get('px'), 189)
 
     def test_the_patched_clone_still_parses(self):
         ok, how = refresh.syntax_ok(self.patched())
         self.assertTrue(ok, how)
+
+    def test_a_clone_from_before_the_rename_refreshes_and_drops_the_old_helper(self):
+        # nan-credits.js was the helper's name before it covered three providers; a clone
+        # installed by the old script must refresh (not refuse on the strays) and forget it.
+        import subprocess
+
+        root = self.root
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            stock = home / 'mods/workspace-chrome'
+            stock.mkdir(parents=True)
+            for name in ('main.js', 'mod.json'):
+                (stock / name).write_bytes((root / 'mods/workspace-chrome' / name).read_bytes()
+                                           if (root / 'mods/workspace-chrome' / name).exists()
+                                           else b'{"place":"none"}\n' if name == 'mod.json'
+                                           else (root / 'tests/fixtures/herdr-v0.1.16/workspace-chrome.js').read_bytes())
+            run = lambda: subprocess.run([sys.executable, '-B', str(root / 'refresh-mod-clones.py'),
+                                          '--home', str(home), '--only', 'workspace-chrome', '--no-color'],
+                                         capture_output=True, text=True)
+            first = run()
+            self.assertEqual((first.returncode, first.stderr), (0, ''), first.stdout)
+            clone = home / 'mods/workspace-chrome-green'
+            self.assertTrue((clone / 'providers.js').exists())
+            (clone / 'nan-credits.js').write_bytes(b'// stale helper from before the rename\n')
+            second = run()
+            self.assertEqual((second.returncode, second.stderr), (0, ''), second.stdout)
+            self.assertIn('refreshed', second.stdout)
+            self.assertFalse((clone / 'nan-credits.js').exists(), 'the retired helper goes away')
+            self.assertTrue((clone / 'providers.js').exists())

@@ -291,20 +291,25 @@ STATUS_METHODS = """  init(_props, cx) {
 
 """.splitlines()
 
-# The sidebar footer's own credits row, inserted as whole methods so the rules that add
+# The sidebar footer's own credits block, inserted as whole methods so the rules that add
 # them stay one line of `find`: upstream's render() is left in place and only gains one
-# child, and the reading and its /v1/usage call live in the helper the clone installs
-# next to main.js (nan-credits.js, PROBE_FILES), where the repo's node tests reach them.
+# child, and the readings and their /v1/usage calls live in the helper the clone installs
+# next to main.js (providers.js, PROBE_FILES), where the repo's node tests reach them.
 CREDITS_METHODS = """  init(_props, cx) {
-    // The last reading survives a redraw; the timer is the only thing that pays for a new one.
-    this.nanCredits = shared(CREDITS_KEY) ?? null;
+    // The last readings survive a redraw; the timer is the only thing that pays for new ones.
+    this.nanReadings = shared(CREDITS_KEY) ?? null;
+    this.otherReadings = shared(CREDITS_OTHER) ?? {};
+    this.activeTab = shared(CREDITS_ACTIVE) ?? null;
+    this.fitFooter(this.allReadings(), activeId(this.allReadings(), this.activeTab));
     this.refreshCredits(cx);
     cx.timer.every(CREDITS_TICK, cx => this.refreshCredits(cx));
   }
 
-  // Credits come from the NaN usage endpoint, with the key the session already pays with
-  // (Pi's own, read from its agent folder). Any failure keeps the last reading and, before
-  // the first one, leaves the row out: the footer never shows a guess.
+  // The readings come from each provider's usage endpoint, with the credentials the
+  // session already pays with (Pi's own, read from its agent folder). Any failure keeps
+  // the last reading and, before the first one, leaves the block out: the footer never
+  // shows a guess. Only GETs go out — a spent session hides its provider, it never
+  // rotates Pi's refresh token.
   async refreshCredits(cx) {
     if (this.creditsBusy) return;
     // The brand and the footer are two copies of this mod sharing the module: one
@@ -312,73 +317,171 @@ CREDITS_METHODS = """  init(_props, cx) {
     if (!due()) return;
     this.creditsBusy = true;
     try {
-      let next = null;
-      const key = await nanKey(async path => readTextFile(path), home());
-      if (key) next = await fetchCredits(fetch, key);
-      // The key can live where the session runs, not where the window runs (a Herdr
-      // machine over SSH): the probe asks there and only the figures come back.
-      if (!next) {
+      const providers = await localProviders(async path => readTextFile(path), home());
+      let next = await fetchProviders(fetch, providers);
+      // The credentials can live where the session runs, not where the window runs (a
+      // Herdr machine over SSH): the probe asks there and only the raw answers come back.
+      if (!Object.keys(next).length) {
         const route = shared(CREDITS_ROUTE) ?? {};
         const found = await remoteCredits(exec, machines().map(m => m.name), route);
         if (found) {
-          next = found.credits;
+          next = found.readings;
           if (found.machine !== route.machine || found.python !== route.python) {
             setShared(CREDITS_ROUTE, { machine: found.machine, python: found.python });
           }
         }
       }
-      if (!next || sameCredits(this.nanCredits, next)) return;
-      this.nanCredits = next;
-      setShared(CREDITS_KEY, next);
+      const nan = next.nan ?? null;
+      const others = {};
+      for (const id of ["codex", "claude"]) if (next[id]) others[id] = next[id];
+      const all = nan ? { nan, ...others } : { ...others };
+      this.fitFooter(all, activeId(all, this.activeTab));
+      const changed = (nan ? !sameCredits(this.nanReadings, nan) : Boolean(this.nanReadings))
+        || ["codex", "claude"].some(id => !sameReading(this.otherReadings[id], others[id]));
+      if (!changed) return;
+      this.nanReadings = nan;
+      this.otherReadings = others;
+      setShared(CREDITS_KEY, nan);
+      setShared(CREDITS_OTHER, others);
       cx.notify();
     } catch {
-      // A failed refresh keeps the reading on screen.
+      // A failed refresh keeps the readings on screen.
     } finally {
       this.creditsBusy = false;
     }
   }
 
-  // "NaN credits" with the numbers on the right and a 3 px bar underneath, above
-  // Settings (design/credits-footer, 01-barra-con-rotulo). On the rail, the bar and the dot.
-  // Both open NaN's dashboard: the block is a link.
-  creditRow(t, collapsed) {
-    const c = this.nanCredits;
-    if (!c || typeof c.used !== "number") return null;
-    const spent = c.frozen || c.remaining <= 0;
-    const pct = creditPercent(c);
-    // The bar and its figure run green -> yellow -> orange -> red with the percentage;
-    // a frozen account is red whatever the figure says.
-    const tone = creditColor(spent ? 100 : pct, t);
-    const tip = creditsTooltip(c);
-    if (collapsed) {
-      return v_flex().id("nan-credits").w_full().items_center().pt(4).gap(6).cursor_pointer().role("link")
-        .on_click(() => this.openCredits()).tooltip(tip)
-        .child(Progress.new("nan-credits-bar").value(pct).accessibility_label(tip).w(32)
-          .child(ProgressTrack.new().w(32).h(3).rounded(2).bg(t.border)
-            .child(ProgressIndicator.new().h_full().w(`${pct}%`).rounded(2).bg(tone))))
-        .child(div().size(8).rounded_full().bg(tone));
-    }
-    return v_flex().id("nan-credits").w_full().h(48).pt(8).px(8).gap(5).cursor_pointer().role("link")
-      .on_click(() => this.openCredits()).tooltip(tip)
-      .child(h_flex().w_full().items_center().justify_between().text_size(9.5)
-        .child(h_flex().items_center().gap(6)
-          .child(image("mods/workspace-chrome-green/nan.png").size(20).flex_none().rounded(3))
-          .child(div().text_color(t.muted).child(creditName(c))))
-        .child(div().text_color(t.foreground).child(creditNumbers(c))))
-      // The bar and its percentage share one line: the bar takes what is left, the
-      // figure sits at its end (design part 6218991e59e3).
-      .child(h_flex().w_full().items_center().gap(8)
-        .child(Progress.new("nan-credits-bar").value(pct).accessibility_label(tip).flex_1()
-          .child(ProgressTrack.new().w_full().h(3).rounded(2).bg(t.border)
-            .child(ProgressIndicator.new().h_full().w(`${pct}%`).rounded(2).bg(tone))))
-        .child(div().flex_none().text_size(9.5).text_color(tone).child(creditPercentText(c))));
+  // The tab strip (design/provider-meters, artboard 03 "Pestañas con medidores"): one
+  // tab per logged-in provider with a reading, the active one raised. gpui-base's
+  // Tabs/Tab carry the tablist/tab roles and the selected state (a plain role("tab") is
+  // not in gpui-kit's Role union); the strip hides while there is no reading, as the
+  // credits row always did. Only providers with a reading get a tab (S5).
+  creditTabs(t) {
+    const readings = this.allReadings();
+    const ids = ["nan", "codex", "claude"].filter(id => Boolean(readings[id]));
+    if (!ids.length) return null;
+    const on = activeId(readings, this.activeTab);
+    const marks = { nan: "mods/workspace-chrome-green/nan.png", codex: "mods/workspace-chrome-green/openai.svg", claude: "mods/workspace-chrome-green/anthropic.svg" };
+    const names = { nan: "NaN", codex: "Codex", claude: "Claude" };
+    return Tabs.new("provider-tabs").accessibility_label("Pi providers").h_flex().w_full().gap(4).px(8).pt(6).items_center()
+      .children(ids.map(id => {
+        const here = id === on;
+        const mark = id === "nan"
+          ? image(marks[id]).size(14).flex_none().rounded(2)
+          : svg(marks[id]).size(14).flex_none().text_color(here ? t.foreground : t.dim);
+        return Tab.new(`provider-tab-${id}`).selected(here).flex_1().h(24).gap(5).items_center().justify_center()
+          .rounded(6).text_size(9.5).cursor_pointer()
+          .on_click((_e, cx) => { this.activeTab = id; setShared(CREDITS_ACTIVE, id); this.fitFooter(readings, id); cx.notify(); })
+          .when(here, el => el.bg(t.raised).border(1).border_color(t.border).text_color(t.foreground))
+          .when(!here, el => el.text_color(t.dim))
+          .child(mark)
+          .child(div().child(names[id]));
+      }));
   }
 
-  // The block is a link to NaN's dashboard (CREDITS_URL); the window's browser opens it
-  // through exec, since herdr has no open-url command.
-  openCredits() {
-    const { command, args } = openUrlArgv(CREDITS_URL, window()?.platform);
-    exec(command, args).catch(() => {});
+  // The active provider's panel: header (title + figures/reset), then one labelled bar
+  // per window the provider reports. NaN's single bar comes from used/allowance; the
+  // session providers carry their own windows. The panel is the provider's link; no
+  // hover background, the block keeps its look.
+  creditPanel(t) {
+    const readings = this.allReadings();
+    const on = activeId(readings, this.activeTab);
+    if (!on) return null;
+    const r = readings[on];
+    const tip = readingTooltip(r);
+    const num = panelNum(r);
+    const windows = on === "nan"
+      ? [{ label: "", pct: creditPercent(r), resets: null }]
+      : r.windows ?? [];
+    const bars = windows.map(w => {
+      const tone = creditColor(w.pct, t);
+      const figure = on === "nan" ? creditPercentText(r) : `${Math.round(w.pct)}%`;
+      return h_flex().w_full().h(15).items_center().gap(8)
+        .when(Boolean(w.label), el => el.child(div().flex_none().w(44).text_size(9.5).text_color(t.dim).child(w.label)))
+        .child(Progress.new(`provider-bar-${w.label || on}`).value(w.pct).accessibility_label(tip).flex_1()
+          .child(ProgressTrack.new().w_full().h(3).rounded(2).bg(t.border)
+            .child(ProgressIndicator.new().h_full().w(`${w.pct}%`).rounded(2).bg(tone))))
+        .child(div().flex_none().text_size(9.5).text_color(tone).child(figure));
+    });
+    const head = h_flex().w_full().h(15).items_center().text_size(9.5)
+      .child(div().text_color(t.muted).child(readingTitle(r)))
+      .when(Boolean(num), el => el.child(div().flex_1()))
+      .when(Boolean(num), el => el.child(div().text_color(t.foreground).child(num)));
+    // The panel is as tall as its rows — pt 4 + header 15 + rows of 15 with gap 4 + pb 4
+    // — and the footer block follows it (fitFooter), so NaN keeps the artboard's compact
+    // height and Claude's three windows still fit. child() takes one argument: the bars
+    // go through children().
+    const panelPx = 8 + 15 + 19 * Math.max(1, windows.length);
+    return v_flex().id("provider-panel").w_full().h(panelPx).justify_center().pt(4).px(8).pb(4).gap(4).cursor_pointer().role("link")
+      .on_click(() => this.openCredits(on)).tooltip(tip)
+      .children([head, ...bars]);
+  }
+
+  // Rows a provider's panel draws: NaN one bar (credits), the session providers their
+  // reported windows.
+  panelRowCount(id, r) {
+    if (!r) return 0;
+    return id === "nan" ? 1 : (r.windows?.length ?? 0);
+  }
+
+  // The footer block (id `sidebar-footer` in the layout) is a fixed px height: tabs 30
+  // (pt 6 + h 24) + panel (8 + 15 + 19 * rows) + divider 11 + Settings 28 + Add machine
+  // 28 + footer pt 4 pb 8. The collapsed rail has its own short block (21) and, with no
+  // reading, the two menu rows alone take 69 px as before the meters.
+  footerHeight(rows) {
+    if (!rows) return 69;
+    if (narrow()) return 100;
+    return 132 + 19 * rows;
+  }
+
+  // Resizes the shown layout's footer block when the active provider's row count
+  // changes, so the panel never clips and the NaN view stays as compact as the artboard.
+  fitFooter(all, on) {
+    const px = this.footerHeight(on ? this.panelRowCount(on, all[on]) : 0);
+    if (this.footerPx === px) return;
+    this.footerPx = px;
+    run("layout.resize", { id: "sidebar-footer", px });
+  }
+
+  // The NaN reading under its old name (the shared cache and the rail dot keep working)
+  // plus the session providers' readings.
+  allReadings() {
+    const all = {};
+    if (this.nanReadings) all.nan = this.nanReadings;
+    for (const id of ["codex", "claude"]) if (this.otherReadings?.[id]) all[id] = this.otherReadings[id];
+    return all;
+  }
+
+  // On the collapsed rail the block is the 32 px bar plus a dot of the active
+  // provider's colour (S7), opening that provider's page.
+  creditRow(t) {
+    const readings = this.allReadings();
+    const on = activeId(readings, this.activeTab);
+    if (!on) return null;
+    const r = readings[on];
+    const spent = r.kind === "nan" && (r.frozen || r.remaining <= 0);
+    const pct = on === "nan"
+      ? creditPercent(r)
+      : Math.min(100, Math.max(0, r.windows?.[0]?.pct ?? 0));
+    const tone = creditColor(spent ? 100 : pct, t);
+    const tip = readingTooltip(r);
+    return v_flex().id("nan-credits").w_full().items_center().pt(4).gap(6).cursor_pointer().role("link")
+      .on_click(() => this.openCredits(on)).tooltip(tip)
+      .child(Progress.new("nan-credits-bar").value(pct).accessibility_label(tip).w(32)
+        .child(ProgressTrack.new().w(32).h(3).rounded(2).bg(t.border)
+          .child(ProgressIndicator.new().h_full().w(`${pct}%`).rounded(2).bg(tone))))
+      .child(div().size(8).rounded_full().bg(tone));
+  }
+
+  // The whole credits block above Settings: expanded, the tab strip and the active
+  // provider's panel (artboard 03); collapsed, the rail's bar and dot. It draws nothing
+  // while no provider has a reading, and the divider rides the same condition.
+  creditBlock(t, collapsed) {
+    if (collapsed) return this.creditRow(t);
+    const tabs = this.creditTabs(t);
+    const panel = this.creditPanel(t);
+    if (!tabs || !panel) return null;
+    return v_flex().id("provider-block").w_full().child(tabs).child(panel);
   }
 
   // A hairline separates the credits reading from Settings: one is a read-only figure,
@@ -388,6 +491,13 @@ CREDITS_METHODS = """  init(_props, cx) {
   // than below (line -> text, 4 + the row's own).
   creditDivider(t) {
     return h_flex().w_full().pt(6).pb(4).child(div().w_full().h(1).flex_none().bg(t.border));
+  }
+
+  // The block leads to the provider's own page (creditsUrl); the window's browser opens
+  // it through exec, since herdr has no open-url command.
+  openCredits(id = "nan") {
+    const { command, args } = openUrlArgv(creditsUrl(id), window()?.platform);
+    exec(command, args).catch(() => {});
   }
 
 """.splitlines()
@@ -653,16 +763,16 @@ RULES: dict[str, list[tuple[str, str, int]]] = {
         # nothing until the first reading arrives.
         ('import { theme, run, props, window, shared, setShared, updates, layout } from "herdr";',
          'import { theme, run, props, window, shared, setShared, updates, layout, home, readTextFile, exec, machines } from "herdr";'
-         '{{eol}}import { CREDITS_KEY, CREDITS_URL, CREDITS_ROUTE, CREDITS_TICK, due, nanKey, fetchCredits, remoteCredits, creditColor, creditName, creditNumbers, creditPercent, creditPercentText, creditsTooltip, openUrlArgv, sameCredits } from "./nan-credits.js";',
+         '{{eol}}import { CREDITS_KEY, CREDITS_OTHER, CREDITS_ACTIVE, CREDITS_ROUTE, CREDITS_TICK, due, localProviders, fetchProviders, remoteCredits, creditColor, creditPercent, creditPercentText, readingTitle, readingTooltip, panelNum, activeId, sameCredits, sameReading, creditsUrl, openUrlArgv } from "./providers.js";',
          1),
         ('import { h_flex, v_flex } from "gpui-base";',
-         'import { h_flex, v_flex, Progress, ProgressTrack, ProgressIndicator } from "gpui-base";',
+         'import { h_flex, v_flex, Progress, ProgressTrack, ProgressIndicator, Tabs, Tab } from "gpui-base";',
          1),
         (["export default class WorkspaceChrome extends View {"],
          ["export default class WorkspaceChrome extends View {", *CREDITS_METHODS], 1),
         ('        .when(collapsed, el => el.px(0).items_center())',
          '        .when(collapsed, el => el.px(0).items_center())'
-         '{{eol}}        .when(Boolean(this.creditRow(t, collapsed)), el => el.child(this.creditRow(t, collapsed)).child(this.creditDivider(t)))',
+         '{{eol}}        .when(Boolean(this.creditBlock(t, collapsed)), el => el.child(this.creditBlock(t, collapsed)).child(this.creditDivider(t)))',
          1),
     ],
     # The bottom bar: where the open pane is, its branch, the agents and, on the right, this
@@ -790,14 +900,25 @@ CLONE_SUFFIX = "-green"
 # written into the clone on every refresh (a probe is a program, not a one-line string);
 # the status bar also carries its probe's source inline in main.js as PROBE, so it can run
 # on another machine -- with_status_clock builds that literal from the same embedded copy.
+# Files an earlier version of this script installed into a clone and no longer ships:
+# they are the script's own, not hand edits, so a refresh drops them instead of refusing.
+RETIRED: dict[str, tuple[str, ...]] = {
+    "workspace-chrome": ("nan-credits.js",),
+}
+
 PROBE_FILES: dict[str, dict[str, str]] = {
     "agents": {"activity-probe.js": "mods/agents-green/activity-probe.js"},
     "workspace-chrome": {
-        "nan-credits.js": "mods/workspace-chrome-green/nan-credits.js",
+        "providers.js": "mods/workspace-chrome-green/providers.js",
         # The NaN mark in front of the credits label: the 180 px apple-touch-icon from
         # nan.builders scaled to 40 px (lanczos) keeping its palette alpha (RGBA, no
         # background square), with a mild RGB lift so the glow reads on the dark surface.
         "nan.png": "mods/workspace-chrome-green/nan.png",
+        # The provider tabs' marks (design/provider-meters, artboard 03): real
+        # simple-icons v14 paths, single-colour SVGs so svg() can mask them to the
+        # theme's tint (the NaN tab keeps its PNG, whose colours must survive).
+        "openai.svg": "mods/workspace-chrome-green/openai.svg",
+        "anthropic.svg": "mods/workspace-chrome-green/anthropic.svg",
     },
     "workspace-status": {"metrics.py": "mods/workspace-status-green/metrics.py"},
 }
@@ -1798,62 +1919,107 @@ EMBEDDED_RESOURCES = {
         b"j40Acfx44UXTRHeCnWMcHKC9FzRVJP/717+7qOFq5pnknZgDw0Wnitw8UpU3vSpPH9Z5e5CGDyI9Du/z/PMZ6yo3yZa0fbOj7X/+e1jbVpP3aOsx"
         b"uT/wq423D5ZZoQ9C6k+zQ+p6pN6i7e3R9uj/KTX1cg=="
     ),
-    'mods/workspace-chrome-green/nan-credits.js': (
-        b"eNqNWv9y2za2/t9PgbB1l7ylaTu/msp1PU7qdL3tJhk7mZ2Oo7EgEpIYUySXIC2rXu3sQ9wnvE9yv3MAkJRkt5uZ1iIIHBycn9854P6+eCffibhS"
-        b"SVprMSkqUc+U0GmixrLCc1GrKhIfMXajlniXajEvkiZTotFKCzzS/CJX4kO6s78vZFYpmSxFKZdaLNJ6FgoaEJOqmGPKX7QoFrmQU5XXoJ4lqhqI"
-        b"tCY6oJe0DDQaU4heLLNMyDwRubpVlVhUaV2rPBRlleY1FmC+rguwj0nLxUxVKtrZUXdlUdUiLnJdizcXZz+df7y8/uXsN3EsvFzmkT2ud0Q70Nnm"
-        b"Mp6lOANtRHSrslL4P1iRNQb1QtEOmQS5Op2rUOiC2czVHY3EN0LqGxZFpcQkrXQdPczExftPH8822IiqoqlVxwyfXag8KQvwAolmxUKLZwfin42q"
-        b"UghdinmaY4koweJczcckRFJB+yLVRKzMIOUly1SKaSbzGJzTETMlb0GnKqATJ/F6UYDXkugXk1bRjxzj4/mbX3CKlwf4x3z/g0/+IYWVqNLYBJ0O"
-        b"+6cysxRhVkrrtID2mhyKF7NirjY2OP357N3H65/OLy5B/sqLyE4ytadnKsv22Wq8UHhRmdqH4dGOE9u4oqPRf7SVsVwhq+2TgQ85V3Q6nq1nPKmz"
-        b"7AFRJHFC3roGvyxnNotbmYViMUvjGVsjqC6N5q3OM1XTs0pOa/AP0djDTZo8ZkpJo/y8WODlT7JWEX76QSDud4RIJ4Lf7LUEflgX9554AWkHcKe6"
-        b"qXIxgVzVERZ2+2E5DdgJddXg/Yrlc/g8xFrxf//5XzGFtZUw5jF5cwFbyxPjqDBCkagSdpfmU5xfnEP0ODZLjIRVNTkZ/4bG4gLD2NzPA3H8o7is"
-        b"4ZhT/++ynpFd5wnGg6hSZSZj5e9/fu2fHPufk/tnq+Bb/+TJ5yQI9qdQaegFnSop1FivduY5gsOM4PXFbUqm49thljsrK4dOodAJaT2tg4honYrR"
-        b"k7iYz3HGERNNyXm0gmnW8PkcNlSR0VZKFxl5BLxRZZMBJFn3LeIvOtrSJPj5RS3fIqz5zGqnxSf8LP71L1EvSwWTM89PjuH2xfiLimuv1WLeZBnp"
-        b"zMgSFl0tIUteEGEHcXIi3vOSiN7BhO1m0SSFaP0rOvWQBb+P6ftpVMNkfRoNgpPo6nDYEafzH5stTiJ6AG37JMsUZ+nbjmGclxDbmrXqiW++4TH8"
-        b"eYK/ka5lVet/wHh87wkOdcJvB/ZUq1afRkv9oG8i60ySPogSVDVPERzI8iqEB8oZcowsY2Rn4pm+SUuY7oA1X8FXsD+yDBluihNSmgHT8AciQyaN"
-        b"MD1XZBwKvoLUI2O21laZUi/zeFOlPu0dirHUVqdkgr6RYZJWtEUXpcwMIcjxDavHrU6FIG2a904JlSTflwuJnEf7+KOv72mn1f7X9yC+2pcNHOeL"
-        b"LvJRcGRXOrq09kT87fL9u6iUlVY+BoJW2jRzhXRZx7N2z22OVjsdL8YgtuzYTCRDxoTWUG+Mfaw6G9lUssMQNsbGTVWRvsdplpE+EEPTIqHoicDH"
-        b"qRwWDB0uyAYohJGcBwZCIOGZZEWYgADEXKY5EaF4XUqkW7sZ0pkW+7eH+yZnIsxArZx+5tsea9fQUT/RdD+RtTQKtKEM4qCxE5eZj5xHxz1vjiNG"
-        b"KuzOeUPJ11t727K/NmXL4+2jURVRHFjKIY+0VAZ9kuZdK49Bt2sno+M+Yydrr9ZoIaH0NySx6h5Ber52Ot2iufZ2IA4MDYC831U+EK+LAhAj9+PI"
-        b"jASO71wt1vZgm7hGylkPMyfr74yJW7nUg17qpLFV3wgzOVYZJS8ywUxNameOCBcmbsxldcN29KWByj2gX4/zoudAYQshNHJhTYSRDVLIi0CgqItC"
-        b"ZAVk6RJTRrjRT5ROpzAxJBsy+un8ufzy6ukyOOI5gNKIPnGRFU3lyDNAU1WM6WS6sayqpdm2xvEol28mWubvHUEXZFuO+cx9lzaNgrQ7fpVOZ5CW"
-        b"9yJ8+fxAOBDgPUzWLgXlmEkjLnGs9I2NBCsQ6IZaIwpWI7P/X+HK8waxx8q7MzML7UNxEEWHACEcmCkoJypO5zIbdJDMHMBJx0htkSaY3+oE7Kqc"
-        b"Q6eitzLPwVKsWOqQvuJC4zHf/2DkTUfsvL6MCb70HeNHcQATtCfHufvnFf8j6BDOWe1cM3TQ8+seAOKfc3nnH4RmGCDdx4qQtg4MxYD0c7CeM6cN"
-        b"7M3VObLm85M7WAlDPKFTNUuPLBHqfn6w67UGiUTBJvzy6eGr778/VC++V8+CSFwQY6QTZNyY6gbUVDXrTjqjJL0RDHKVA4Q9bjAdEP5BC7Ky/UgV"
-        b"Ud+KeoLYVEKw2h318DvqTT1LJ3XrKWwpsz8yLHZRLiANFJiydTQl3JTIzmS2sSgUpB0tlopGSKrfHYhdyBHFA7wQz69eiN3W3CiR0MkrowFS8y4R"
-        b"3vT3L7fyxXeHk3HI6s9bIAq/2zX1r9kQov+ZWAxbBrARESfTJcJcJrc7Hzm+bJkNjFOKsaoXdMo/SnKXdVFqn2lAGfcrY+/WNK84kF7B/nhCBFRE"
-        b"ZwAc9L569v3bt4fPvaEJtlcv/ptJ37WTxlkRUybnWW/fnqE+bGe9ehHy4KvT3iB7gd0g1+mhW/ns9cvXZtKQfcKCp+mYTAtFWKPYvDonro3Z2erD"
-        b"zGirDu8rKhq9oOeedPqnoXg+hGOWvp8yOUZVqHp8ohbpDEHfT0ORim/F0yAUhy8DSvQHoIOcY3maqbs3sNaKbX6GcASoaUz/K4RLO4B9zT6mRvqz"
-        b"2PD0BWSFsimI6sKeCHsj5yaXBLh9MO4deEFAZL8UWICzrUaY/AnwuHoDOOnbYupX+Cvcap7eUSGnL35+3Tcfrow1mQrqZGJHjBCRRkeYQ7Z5wNYp"
-        b"x8WtYsu38Yeh+Awo/jHjY3n4oGRV27NAIzOz5fG2rQZdtcIqxJzHg6dJWVGq3wLc1Io2pAqEwjlCccC0GLoTNk9B6vAIf34wu0eZyqf1jEa+xRsH"
-        b"483eVxKsUwyqhqYYK/VVOjzqzxgrkFbUhlK3vUnAVIfDDkCbQ/wAwF8HG4XADZUBNcMeQwusUw6xa/bsKOUFH/Pa56M1KpLKgunYJzY2Xo3tKz5H"
-        b"+86av7NaXxq7jEPxhU0zhq3746svQ0KHlJpugqCrHHro39qlOXdfpCwCFJ7Bpj12qY1KN6kZAxjEF3ZdKCDHOi27AIxy9uF8o39lqLcGWFqEhLGV"
-        b"aAcMtqGxXrpZwIQVx+aHGHi0evho3m9ACCqDqWE16jVTB2ILQiGFPYihTO+TGw4G9o5Cq6/evx4iaxE9lhLIHQ1dpWKQOSIQsxSVjZ75vYXm5YqC"
-        b"Af80RaZZaKF6f6VnxrzeLIPh1+mbMTqafW1jJ5wUyGY16gdes85ELfG5OTgYfye8NeswpRz1fQewbxjJXiKXtlp0gKXIMwOWjbgIXNtahHp5Gpgh"
-        b"f6zInyhUyG/MbJ8fzudlFlKBGwraCSWxWnCN4VpztvYnWE4F4hKWfX753npAsHbYLoBVSreVfruNP5rVdakH+/uyTKnBE42blPohui1iT7ipck27"
-        b"HX99T39W3yDqrg2MQhtNZoyDYWr34rSpZ0WV/i7plAMxeo3ADwTy9T0OthqJFZdKrSKfgL2ouHmsKt0qlV3HQnNvwg86jSGFWCfSpqmzKJosEQl1"
-        b"K1poytUX9e6pCuWGa2LrnErtwWboEESNGgNLarpxh10CyuWUQ6cqcZswFcXQdIbHjdBAm71xNSsCZyjGHBxcQSqpdTWmxIm/Vx65HUGD1hXpoXUu"
-        b"emAvoR/WE/g9mbg3jJhZ37/hHeTVzdBEc/yw2dc0xeteb4QBErXfE+gMsQKGm0g9Gxey4taImz+WjLnbMMhsAODfqkca8p8ufqVbBWddMfBzsm5f"
-        b"7T62YHwP6EzyZJ2V5HK21Ws8zV7UjKE5TdcLYC2puGGXF6LA2r2myoRtrrK2Ui40poUiOwCcmM6EulOxQfFKAsEDjdWIs3PQziRplhq5DM/LkrrL"
-        b"beXasmDvZYLtcEwsfKqy02p664OTsCXe9WHdiOktGJq6a8TcO+5RM8VzsgNZTaGWK28/Jj2zHzJwDAV2GFKj4SHC4LF4hCwx2dHtiDww9S6Z7j08"
-        b"fbVhS/YSxQjMFWnZgu/b2km2uUZzBtThJtNh8VLSNZUUV+2sVStlLfzTJHFPqImoS3d5+deA7v8oNVXFWJltzUWXXy4Rc/JnUH+dZOmYw3LALTzq"
-        b"01HlauqWrkM3sp4wEqYTTjiAOpqmCWBb9FwwEQlOi2wTko2rf01n7gPjqtB0D0m8RuLd6bvrT5enP5+xP6i7VPfuNB+CEhdnf3//8ez6w8X713Qr"
-        b"N0rn/JJiHM6vcbClZu3jdMhtfCG0wzUaxWG6DRF2iXsO+YLwd4h5Z+eXs9+u357/evboXVbX7V271eoND3d2EsWNeD8YcMhX+S3IFTrCj7QqcpCt"
-        b"fY9OfvrhnC45vcDhT5rKoiroauHWtusXrl0/aDGGtUfMMW08SKxSfPfTHqGbXAKFGw7ol0nl7gHCxYZQW+V7//YCKoezoF1ZV8vBGq4xrSBYvU+r"
-        b"QzAQFxTkj72mnuy9glPBPCazwRYYco1tklGUFTLxJ7NuH3UXq7IWZ/yHsuHaemgeaahR7SAkRRJKNV0iUNg1jXCggRQlxZ8sXr+yYV0g7IJzyJBu"
-        b"h33/luV5E4pbrsF4HlLYXPsBbc3T6c0NDrKA4AKI7R3spzuPq4V4L7MHDMLj5T2u+bXlmm88mEz/mL3JTJMctwrYRswezlr46XF76dkMz9zpDfCe"
-        b"bLSURp3V1sUNas5jY8g7Panzi44y/A3bImFVESd6luZei6iRe0Dh8+fcCzaN95AHDIBzzshNYuePUVPHAGt1NaER39v9bW93vrebWFJ0C/OIY7Uh"
-        b"hbz0TwGcpUfpEdlhV/cB3a7usNyu9sQuii3sy8CT/xdYUf4Ta9fDTnRh/ppsZ4Hf8b23hvs8ZBIL/DxUcizcVbCz5XzseBv08ciuiGcTxIqmPqbO"
-        b"pKSIrNe1T9cka/6HGWafTeej5Rj7r1W8q0m9kAwWPaLk9laC2TB6ct37TaegGQ/7xLbbt5dKG47/50Zpf/+BYXI29FleSTMvtdssCPrOc7CzA7au"
-        b"r+kC9/paELy4viY/ur72DD/ECxJb7RvvCnZ6JW2bx+uCrtTC9tOcRz5jsV8tiBGh/5FpMpqbVuCSsqlVZT92MBcdBWoym5vtRz50I51YbLgXU0jm"
-        b"wsx9C2Pv5MHBA/fnltn3FeTq38BRkXFjjKFQ7hVdRIEr6yiKqCy7hK55cjRJMzDom7tuQuD2VinnC5KNS2tzId67DDc30sd2RzdFR6gusyZRUI9l"
-        b"5URcmZ9DAUw27LcQwRKTCQUxx8u3mGJu6B7Q0hs6PHfe+8rIHJI/5jFCGaxrblFUN9t6Y/XmDsnlqqkr6KcgefIKjaIBaANVVqPNx1p1UWzrwWA4"
-        b"o4a+/N0pzRiVQgbsee1PlED984YiDanR3p0bUsUzZJqou/cTJxQII23LxwsqhdZLpCVBTFuaKAs6bV3g8N/CfW3EsDZ09QYRHFHNMULpMCryEUyb"
-        b"jWVkvgPqUTAiN0UNTdFHgKZ00pHrtfNHWUTxMefx71ukbOSxQuJmj3B+dZovuUg1JCYyzTRdNRqAbD5yQHVLXzm0lBBLet+fhTbhQa7IT4nlgq8r"
-        b"54UB9PxBFxsAfFjMUeRyhebOOaNVrnZ+rCWCireoXd3sQ/qh6Dtkr3/b+xTC7VBMHnflk8gVcK792SNghEbrt0zwJDJDQdc1pSZutfYpw/rnFYLf"
-        b"2jZFk9vSJATu3qNqrg/0hyEqL+qRtFK32W4gntIHbbZN8tAHFYAJkOXNkWC76MyJ7jg7dQ6gk4JKpLVvCRcpFEQZB/i/dPR3WmzmP6nodqGKAIFN"
-        b"yEDqdXDz6IGPSGz/qaLURJ/A0NWJF0QYnfvtAQxh+k5kkxQJtEukj4u1m7PVFLrvWp2bX6X8kQgf3rUvCpcbe4WyS80bPmfq6a3utPs25f8B6j7U"
-        b"XQ=="
+    'mods/workspace-chrome-green/providers.js': (
+        b"eNrlXO922zaW/+6nQDRNSzYybadJmsp1fZzUbT1t42zsTKfr+kiUBFuMKVJDUlZc13v2IfZd9vs+yj7J/u69AAhSkptOdz9tz0wsguAFcP/h/gO2"
+        b"ttTrIr9OxrpQU13polQXeaGqiVYlGodxgecc7ZE6Rduo0GOdVUmcluiTlGqaj+epVoWOx6WKC01fbmxtqTzTpXqdqDilVzdqFt+UapFUk66q4iud"
+        b"qYsin6LDJ6XKF5mKLwEVI6WYR49g3DCweanHdj4EdV6ioxrFKYaPs7HK9DXmvSiSqtJZV82KJKvwBT4oqxxTRaebxUQXOtrY0O9neVGpUZ6VlXr5"
+        b"5vDro9OT/veHP6s91cniLKKlJVXZ2aWBaK05Bi0AU7BTfsKLTLLLUgUv87F+31Uv03g+1mFXlfGUpjUirFU3wEdc+kNEqwc/Pv3u8E1r+IhHlUn8"
+        b"NElGEzcBYGoWZzpVwHo+AwaDGKgcqmRME5jEtNyhrhYar4h8oAw+GeWzRJdrJnDw8vTob4ftGcSjKrnWNR6mWFeSaUY44beYFcQoGCSu0FguNA2d"
+        b"xgBcJVONyeQ8gUy/p5bRFbBxReyCfuoiKcpqzXTeHL89XZpNkc8rbzLCATobz3LMBVyQpvlCXYBNpzlzX5wR76l/zHUBHlLTJMP3PW6zT8AggZul"
+        b"4LkbZq9YXaZxNsLcaZGpjq/BvUUODrXCUC1yg0uVXzjWX7OQ06OX32Mdz7bxn6EkrR3icKX1jFHRkCSGCNbRZZnk4ON5RuI4yae6NcDBt4evTvtf"
+        b"H705AfizTkRSk+rNcqLTdItlqNNVnWiWmIfz3Q2LuGFBS6P/01Ai0yKwrZVp4WasjnszZ/my3jPiTSguK8xXzQCJGeM6TrtqQVzLcgmoN0J7Q/VU"
+        b"V/SsxwcV5g/UmMVdzLMRQxrPdZCBnnvq67jSEX4GYahuN5RKLhS/2XQAvmyie1M9BbZDCGk1L6BegFe9iw/r8fA5NZgOVTHH+zvGz86TLr5V//3v"
+        b"/6EuwW8zkqQbrDkHt2Vj0VtgQzXWkDtSAVi/OgLqsWwra6qYZ8T+LYqNcjRj8CAL1d5X6qSCiroMfoyrCXF2NkZ7GBV6lsYjHWz98iLY3wt+Gd9+"
+        b"dhc+CvYf/DIOw61LkLTbCWtSXkE7Gv1m2XMAkRk4VaEC08x4Z2JloCkIekFUT6owIlgHavBglE+nWOOAgYLGMbgQrFlB6jPwUEFMW+gyT0kiII86"
+        b"vegBk5XPEZ/U+sVREvP5Xt98AyUf8FRrKj7gZ/Xbb6q6mWmwnDw/2IPg58N3elR1HBWzeZoSzQSX4GjI9J58EGEEtb+vjvmTiN6Bhc1g0UUC1AZn"
+        b"tOpzRvwWum8lUQWWDag1DPejs53zGjitf0+G2I/oAbDNUzxLsBafd2Ti/AlNu2SqdtTHH3Mb/jzA36is4qIqfwLzBJ0HWNQ+v+2ZVd05egqV/C1Q"
+        b"dOskJnoQJJBqmkA5EOcVUA+0E8XDVBvciT4rr5IZWJe3TyivBV7SpkuMm2CF+IQEHPJAYIiloainmphDQ1awV8Qj5lZHzLi8yUZtkgY0dlcN49LQ"
+        b"lFgwEByOk4KGqLWU9FCKBF+muudoqhRRU95bIhQxyX68iJOKd9tg8NEtjXS39dEtgN9txXMIzrsyzwbhrvnSwqVv99VfT45fRbO4KHWAhtBhm3re"
+        b"YYuusKPetr70emzUcxGGWOJj6UiMjA6OUa+EP+5qHmkT2dkRJFEQnTS/vNS8oeZdViPYyvMCHbpiGhFdeB2Q2jnRikYnYMHJZ2GkTibxTJc9Nbgl"
+        b"Zux1wKN9TALqH//eDVh123c5AcAb0Bc7TBczvIBIT7oEDaRO8KC2PlXTUulZDvx8utVVURTdDaKVKsLw2S7GUMcHNDeWE4K2mOQllJEBOqDeRkPO"
+        b"yDyoP1ZVnrO+hb6ZEd+bvU9NgKOS2Z+3aKvQPAYu8iquiIXZeDRrATwyKgPfJs2z9EbxRvTt4WkpKu+1owJLGHeZQOQwD1iom9jJNmFzqoPXR7za"
+        b"YECWVpwM1JYaxFk1KbBRjgYsPQQOGDCIDyGt11CzubFQynxejMRmov2TNGY5gaW7rCkdYxCTnRCVhdO6av1O+Ed06Jmn5EgX7DVaSIuu4XLecmPs"
+        b"W/gqms3LSXALY7PH5pnwWY8/vwu9AYjVDpjPeNODpi1Z/4rMebqCXhE5TZemHmhoetHiVtx5+fK+Xr48+8unl9waURfziuUgpDHAQHPtgzSAeFZt"
+        b"nU6NbWW+DEVmHtu1y+Dm0e4l5rnP3LpieNP9gT8BLOSBtN87c4FvxZmXkM2nQ/gStITm2y/ZGFoGZzjm1mkKweudrxxbO/NdTfsROUVYuccDwVlH"
+        b"BGiTX5JxKs+dc8di/GaZyewHMpWeQI8aE7ONZpYeG47YMVuai5Ngf3jx4ZbH53Z/AtywNANp9adgMASAq/W/sbLv3fWz9Xs+b/Vm22/u+cM0h7P1"
+        b"v7zrA2acOrX5/2b3r8m1t1ZDe7aA6xLBqbysJk77uhct84B0cM0cIxD+clZZWoADjRXQ9BRravWT8Zb5eQQvINEpviCCEsSxJrkY1xCEZ7eSsdkm"
+        b"//rTKTFuMoUPOamqWdnb2sI+FolsRtjwGdWd82hDsPHi2RPyyw9evPz68Jtvvzv66/c//Pjq+PW/vDk5ffu3n/7+87/Gw9FYX1xOkndX6TTLZ/8A"
+        b"b8+vF+9vft3eefzZk6fPPn/+xaMtuPEbjrGGz57Mi/RrnmtQ6feVsIsVYM0bk/GX+HXtJm2yT/So4zX1uWnLb9p79BEMmU6HyUQ8OIT/In6nPAMt"
+        b"9nF5e/QYG0wDvuYpWZaWF9foDdREcDb0++OLYDTxWOIaHur2kiejzKgB/fnyS/UsVL+pa3nD83u0p57VQLjpqz31vN4huWkTTVYEnOZimF99xT1C"
+        b"9bHafn9xEdas7RuneqHewvR8flAU8U0ACCGzY9s2ebeoDiyXBcw7tQ1i9h3hKH/HWuO9QSwJu9w/KmdpUgWdqBMaJ4y3deqy9HWtJwTO8KaiDa7J"
+        b"P/zlrteLtAQ6eQqB1nwKPpIviiCMRE4CBhg2vhbh2GMo8BPvFxL/Q4jYnny9Hxmh7tciu+vvoAZ/9EXL3kDTPv1Ta6+m7mpvwZ4isQpkAvWpCxce"
+        b"4HilFz3tLSsWisKyHpGNiZ0DdBLrvVYYeeZpFEN8GLlQV3GS0hZDe1jXdrMaZ9nq5Z3b8FbAu6dn3f6+ebeGx7BL4K1vfRnMNyww4efdJh/bT1u0"
+        b"kGY3nDx6u3xDQnwbL6QhV7xNxmL9hQ39L8FOaxqM5kVBZsEwSRmncEuSfEyhNfgCHPGGxoFzsCBTgeJbRGiOy3E4VCKZFDsnX28aJxkBIVdkFsNA"
+        b"MIN1KUi9db2zJWwBtQkCcWxyuoJc8g1tgG+pezCOq7ihsIF0atu3gVsn1COPkKOII/oPfOvUf+um3+iyRGxrp7I0wLBxTgk30BA9M5S0OLA9f4yu"
+        b"ESaDoF49jRppDTt6v/GqAUttNgYkPJceQHruWyIvwWy87altgYHd+1ed9dSLPKedJxhF0hLaeUOhNcZgJunrrKVQ9pvvRKkYvFQ9z73sijkvXHkM"
+        b"A5HzQYbXevCQ03io0y785YWazmVTTNipZ6IG21G0s73d5cgFVGsyjdOQuE4CA9ATbNaVuirJtrUsbEKrMWknimhhqiPwPrHkGDZcSa7zBAuxpoh8"
+        b"R4xIu6iZkuV1Au7cTU+4V3Ldg1f8O0rKb0DRSgfUK7yf2WQ8ofEI2PMCufxzGr8PgAL5nWQBI8TA/VTtwB7Ywr+WgjRdR0F5XFJApnnf/qjpR7Sq"
+        b"g8Ki4iUd01MwgbI+e76zdC4Jh6dqQnYqyEK6lrTBQusrFZTYBbMxNxbgBYKXJtPEYppcnRjEHtzyOvqGPhbb/bjaV3eDNQp+vb7gIUqnNGjkPrd5"
+        b"BoPMFX1qmgcdLANOmXy+H5k+femxHzWnuK6Xm3pYmx4WMSv3FYej1mRKTWFybz6u4+/MaLlfc06rNJzxiIX5QF/HOYLCmuRLexjee6/32w2+SjBE"
+        b"73lL3ldnBjvduvUcX9nm89/VJsyg4pNbDr1IrnUfol8Q0Gud9cfxDXNlQJMhVRDWL/o5DFxhRAJHvFjB3Pg1rjhf1mRFHu0YH1gdU3BMMU5zTtyk"
+        b"N6KNZMPT4xWsyzNdz7s09ZVcKYRwKwPx/VkuvV3BhvR2DQ8aypCDQr28GB7L8RrGlEEdIldOyXu7PCUCHtrBxc/gJs9rIlQ3hyfsLw/OVLx/BqbL"
+        b"8jSovTUNbvKFxQmKDd2IlDBz19qsyaZNHqUogjCo6Ex470NKnXLWf4htmoKyBTa2hDYUjqa4hKlln9IWK3DkRF1oGO6a90gVnDwLKWTPxkqvNsSM"
+        b"aPfIwJt23QJ6YrHfDShSzllXseYpXk1xoVRvugB5SfkAAm3LGHrqlmL4d4OuyXDLWjjENEMfYKA0Nj7lHrAn17FxtylnBhscVGJHc0lYbFEEEf5A"
+        b"UBcYFHoWvUVqbezZlpVW/e1d2yn3W4C9NxIqEhiUCmxHtJcM1lvb1DPfO0uVDHUDEr8sTP8lGMjE9hoxcRc7X46BtnY/B5RjnSsin43vVsQx2yrJ"
+        b"AZTo5apgZuvb9ZFJtmmsx5bqi8q6IQWZfZzejosr1s3v5phU51X8qsPJG8dsrq6AkzkEGFZbArOYakM418PK17qjKZWTBFDKySUZCtMpOTuX0yfx"
+        b"u+ePb8JdCWbGBZevpFCVFjynhGr7cBQXxY0MW4GdKabdzr7z/F5xUF8FbBny7GuzSezB0i6/SC4n0A+dp91nT7aVrQzorAZrPgXkEYMefHQr/qy4"
+        b"AuEdANRNzlcI7wYy/neeIc1OtfMmjE3dVWJTi6bx7OperXZkARY7grVFMkZ/RxNMV4ugchVRnGWY0kgz1oF9zYHCdT7fa8E3LbHeAWfsZPv+z1dq"
+        b"G4aCWTnW7a+XLd9tZX0y01eatj2+/CBjGkM3bOlmIv1yXmhXBhZXvH7yegyGgR4Xm2DsESeC3E+2H3YcQ1IsiSA+e7zz/IsvdvTTLzRlXN/QxIgm"
+        b"UL2U2VMV0MK0iy1TEt0o02fLiYDs4RzddVmu5CCDW4pKNbjIQ0SbCOHdw4FX1BOT5k8uKicpzCmT+xiLRbRHzphkCi6ZO+YziCmBncRp66OuIuqU"
+        b"6kZzrRWw+vm2egg8FnEGKcTz86fqoWM3CiBozswyBYjMDzlv3ZL3d9fx0893LoZdJn/mqlMgdw+ZWc2AQP23NMWumwAGIuDEugTYhbl55F07r6Q0"
+        b"qkHP/Lq4tYx+UuWzMmAYvN8Iv9twPVu4Z+A/7sAxHqwBm0PnL5998c03O086xgo+e/ohnT53nThpo8fS65tvDp9B3dhez592ufH5gdfIUmAGyMpk"
+        b"x3752YtnL6STpBZMTuVySKx1Hadz7TxjeVUJ25kQu/Rw0fPOXzoudm5xgHEfd9WTcwjmLAgSBsex1SOwJkGLyhRKP0i6KlGP1OOwq3Yovv2b2g7F"
+        b"V5WBJ/r9S3BrwTw/gTrSqXjtg79AXZoGjCvjSOHU7+mGx0+BqywMw6jKzYowdjSLxyeUuA0w8c52JwwJ7LscH2Bt8BWq/O0MwvsyLnVgKqx+gLxS"
+        b"OWHynmoXyjffvmiUVVK5XEmsomKejhpAIw120Yd4c1sy/sMcHgJxvtE/bGlRnUGkDq+pMNEr6jRVt8Wc4APk5URqq1g/FfF0BrPxaUjxly92SDIw"
+        b"SsLStY6RGbcBZmXYxONm483y9PeW+d4z6pkd0Ge9Im5HT0gxQ63T1gC1LvF0TqJQqiUBqJ1d/PlSRjdpMmp5hDfNtMoZRZBJnxXnUgMwK8+SRpj9"
+        b"bKgvuEQCluy110ltqp1zLwXDi/gShmLVrjAghymWcK/AwtRpPzLfbJpW2mMC9HPPrWw/ZR4vhwFNo/VqaF7xOsJWht1KQBALj4+66h2z+QhyEwzP"
+        b"3p1TQJG2uatwdQbH8Lis20cpo+Bs5zxs87bn5ZASLdmekChBty5zzfO0Sma1MtdltXrvKn9gs7Fh/DhrC213yjWInURt3ta1gDho6z0sTWBtBPpU"
+        b"3rfMESrNIMd4AOOutvOXzDFshyvtMYkPstRJpHTQNfTy/vOsOxcExqdkMA9cCkuCudBmPCXxU70P5eUdKRb+Oagtdxvd9b/sSFvH6yVh3yZ8aaOl"
+        b"mddGD0NIYSXdDXwlLt+JBlS/zLe3h5+rToM7uMgcesmkkKqkSslEemlMfehRCTX+13+q1yncfPJKOxLcgQ118gQ+fXOjf3r9JNeT+Cpc6zye0hhB"
+        b"4fmLhXMFOx27+CIi/96Ez+FA111eutL95Z7iWofN1FnB0S+I/EDWYhDx0a28oNRdcVAF2y0hunMdBME7QK7qGYR0Whl+i5OGq8UhgQVYb3PExRpU"
+        b"MQwtYgNVEuIl9df57rvejz8CoY+fqEnYMxUjbN5KXX1unXeh0/oSURdLacfTl4lBHckYDZIy9+WL87YmXVnm7fQCJVYpoMJfRZe6OsWiAiq+MFsE"
+        b"hNIFuNq7RhWuS+WRa20hN4KikCej/cY02ncwe8sgXN7r73rNjj9y8f/qroMVboTvElpLWk5gCMqxPmgbquoTS9O4kl2/lt8vYiy5rwQfbUC+QfgV"
+        b"tYE0HFD2z8tGUwUX3g5v8w0+3YvIhMn2o7PtcxuH85Hv0hED8wsiwT9EEhrcfr+K77UUCf0llDx7/FD0MZ4ljKl2nrsmgm1GfrzT+8xzzZeUitkp"
+        b"/iTqyhrO7vKG01Jg7cqRBResWqSSpX523t4bFhEHYGi/9IzcRUT21J2se/DPk41XaPJizT2jRb0/sEnAAnZHoTieuMjn6ZjVS+1ZM+v2+GwW6SRz"
+        b"QEkCNYXexEZFIsElyGwRTynBDeUCtQxCTsiFG9thGIq+R3XRiG+kbxB31dCPPHKqb0j/xkJpijgO+efyaRH6JF7HEDSK2WpklPoL3k4EMP/EaGh1"
+        b"VDGmGei/HXK3YLj65fKMzHMNzXBRxGgLggWcLa/Cti5MciM429mAsgnl65CSQ4b9eLnX5jc3z0w1xDX/4iYvRXltHnjTc6wh55w4X7h0bC2lI4I9"
+        b"o0UvSTtQXwqxSgFCmlyvPaj29s0PVH9my3Cwd87HFH6NhvOEKifLrXFcToZ5XIw7u2tB0KEpwlJGWYEPA9ZluYOW8j+Quh6uAOJ3W0AEMXkppRTy"
+        b"EW/+jWGkfDRZ7n23u9LAfluweZ2Mmbz+Os6S8TmxgddWG9Z0kIA25xkV9dCBAmfMy8E+K5ksqSKVo0nOwdokK+n4VupOcdbphSpJU3MgxQjlrhyQ"
+        b"XCSlbp014hiU66fGuV6xtclkjsaBVSXszF3oAhPybY9kzIrWFJ27smCbIzmPLpIUDnRg8WS524KFSgS2QierbhCptCqjJBulgFTWb0KvetM0eZKI"
+        b"b6BkbV7Acv7L468P/95/e3Lw7SFzK1p+OHj79aHXpN8nlDy0uyB5VmIrLOIb9ergldeVUMahLdOZcze7Li9DzrrYJhrmpHcY0hyZtbUSOrs+hpag"
+        b"/KetxqdCrTSlVJZTGu0CO+v6X6b5ME5P4RVFGJ9qmvYjQARCvYL8ZjGb+bSVf5bWffO352awtrKt0cEvcvAr2GLitU3KGoues4FZzvAy0tiVoySC"
+        b"SeUQepqHMFq1zpyrsxqeH46ms5SPOlCm8sY3SUOfSSmbxrUMN3AYjk6OjdkZNhyxxh7uCp3dMMHArzJs6CNbpLXPhxD6NNreR7f05+5jUL/RMOga"
+        b"XIqRCo17q+iQTl6YnGtPDV5ooKLA5i9nhe66RolbKwnyml+tK4RZyqzZgu2SS7ODsOFNLlcexnQcp86dygmi5XpCWzE0YttiyOpokRcUKoUIiOAs"
+        b"l02TAxpG6ph4gE79dM0R8diANseF7mcAmrIszeMBW/fv6gd9+htc0/6yHtkCgfDt7IYaloFw1nmJNX37+nTT1A1uHo07FOBqlC3ex0WezAedllYi"
+        b"vblqFyNZAx9tgvG2KAVtdqYQrOSW9uH80Up93ssdkqP8w+whaXA+FzfUVWx94HupykOtIatPyw9Ba0u1+3gl4XXnTKRKGFjluXpo/WAJtUyDERzU"
+        b"TVpzp2cONG0+3n78dHP7Cf52/qgot7PK62jVDFqbvEpu1GkpJX+MK7b9dqXawPaFg0DFwWV9MkWOzo3NFsYRaTIvCNi9NKyPoXgUdO61T0S/aMDz"
+        b"x2bkj9X+uPHHbpfOo7ChECUNJ6DO+Hu8sWKzmNHpYRfwpTMZLXA2IuXn/X2QK9XPzB08alROz+TkUXjveGIptaoC/BFXi4YdMlx9foYPkBNhoZEd"
+        b"teV+A9ps+T4IZypW9j6NUl3mYJdoVUzbr0v4IB+T4i9cpPB/6mWapEnt/PHxDfYyPXszJktnSPkl/D3rkBlGasFFmenBxY3pgQPA9MMEefk9RW9h"
+        b"0xrfTmy0+OzqXBIV+GGSVMczLUXdTT+L0p4SXBKbyNT1D4GkkgJWIMC4YDM+y/kSkc15kRI8c8aXcQO2uMz5EK5ko/R7PRKFLI5dGlcQqeknRGNC"
+        b"It03wO7FbEZZLEos2Nikm4W5Q2RFCJhmAU/noLi8DjCZroNf+/C2RdjZeLVesZCdPZV+TQnrcXEJrXrW2RoRVtlo4mxmV2GE83r/bQLGHPM1YGmS"
+        b"NdwayIqu78eXm6u7+y6yFyIUnNnKgXTBF+W4TjZAiD49OjnOXjKFJknlSlCSS0mYsAbLpQoOxmP7BO1MFtDJyXchlUZSjoMrwXhYuZQlmN1g+8k+"
+        b"A/mrcZoM2YYOrZbmcorSCJDHbnWxnM0m0WkbJbVcXB+0VOlGID+k2M2JJHNcfU7FO9LmzsQ7dourxlU1YviV7sIO8n+LvCyjpq/VXXLdTMn6h/hv"
+        b"LR3x5vDH49PD/us3xy/oHptBMuWXdIbx2ZMunyYCNaDDy5uSeRG4jgrNF6ls8NLIhOecgPnUPnc5U/ArVrGx8f3hz/1vjn44XHsHTH1OsnEbjNd8"
+        b"vrEx1ubUeBD23NnsQvOVJm6EnkuDzWLgew+Tj+iXxAbtA3AAnEHjFUHn38i8AZjQfUnHZBvZNClmgogE9DWdpAVHgEZ7nXl1sfkcEgh2upj0llJw"
+        b"VCtqDmVFaR6Pg4tJPYx+P9JwBQ75DxlRjc/tSWfXmFAqgw7Ikm7mCl94eMmoCpvf2WM/eO87qLd3gsBLXfXZVGLNZew5AwJ0xWSbRI7eyN9G/z37"
+        b"3YbDTusrPDK+8CyMgJ1yjwqgYioEKOsp20NJDkN4G8pU3y3cSTRzkq+3sUSe9Wf0ml0eQV3uddSnKthMmY50bu+hehJ63W5oAj65ykAEgZZTxhe6"
+        b"P3z2ZFwf34uYD8ixtgfzwrC9MAOVsjnBvYfyulTyIN2Wj+F1BO56jjGjvWJxI+RBi/VF1QUE3qAOPoGIBH4kBVbJ45F2OXh9RPd+2YHMbQYsf9zH"
+        b"WJQF5/KC4JqF76qrrkn6uBsskWkZhMSn3JteXAGNNIUQIkZzE+j24pprgmcOmfEgdB1I2GJ0fm04XWzFGhB60hbk9ea4R1kVMtVc7kShmbrLbRb2"
+        b"PoTVyBOpvZFjHqzIuOra6rJoXo1CQCouqCXoPPx58+F086ElELHLGgSvdb1Wxk0MPDMzJ7Sdh6UfUXlY1sGUh2UH/MwMy5Ef/occt07DUyMnzLhq"
+        b"HfWIr14x4sZhhr4Y0MwzXb5GwnFOiyP43RoqNGgG7HskprBbhzIK9nKL9WRoXUzBn0tbpw3Vv6Sis25W1h3x2cNclbB2Du52Cn8002gGAnv0p9QD"
+        b"NkdwD9PQE2YynQWmvHTbTdRHncDuqiCh0zcXUB6UcCbzoHkXBsZcP23zLLfcMHXZhFmhEUiM+QoRSGuw7uoLT1YsH6zjFn+7IgTLpRP372x/jtBe"
+        b"XIIc6HvZ3cQm/JHNbWfNMZzaXR5eYlryxt+hjOfpr9+8aq7+A8NmbdI6FdDWLX86YNbYy5f2EbF1V24laxnBu7WkIYstXvjflfffxdOfjIAtl1fh"
+        b"vw/htg+Lg1ktTO62tW/ZY9izNq80mTMoFClqyC+djb5iIQ5M4qm2AEDkwKWhfEUgL+zZowapQ0/mlyTYmLUYUTii8fID7VRvNZKdMScrjQlk6qPY"
+        b"GjBXHBmzgi/1bA7Q+qZhLThDeJUBReYo2pozg6uDHR4yUUQcX2GEbroavYcl/vfLLxlvt4J6gAgbnG4WVsP9HZhZXgek7P2kNMSSObkjZynJvw3Y"
+        b"TB3Pp7P6+FJDFLY3NjCdfp/m2O8zAvt94q9+3+y6NCv4iFUgXBdueNWOzjOvciK0pC/IJ11ziaq5MVMNKGI7kFp2ueUP8jSbV3RNHF+0KedpuKyM"
+        b"a+btfbt0G+LYBHywAxUmL2ZvYjX3QdItvcshGTPZY0oeB1fYHeG18uW2jZwHX9xFLmgURZQVOwHXcGeXkeUtjCJYv3e5Vhh6pxklj7xnRrRdvDyt"
+        b"ncq+OpOffBb13K9Ux5TkFgu6x04+X5oUz4ZqMQw8dyHPkXfHrSySLjg1SOk1KWcyUi26dd3NGXwUSs+rAvSRZDx9Uc7iETz2Kq7mfNCH2CJfUf3F"
+        b"URkhg49/u0ppo1CihG867qeXFheZSrp0nqNeN7CKZ3dxjUEKkJG4mP8bvtJ5KeojuZrhDcWPMrnww56TNAVzNgizsJfecszKXCgiIcUBxRQHgDbI"
+        b"swG4nPlmYO+PdhAE+xK0pC7lrhrwoo1EMHr5guC1chTcujCYoOYOCo2Fw4rYQXbD8V536aAkK/hywkwKKbH1UyWlgwQF412EzM/edb5ANVyXsY2N"
+        b"mbOb01wCd3LFMB8pnGp0oY/teif0lY19yTlmA8SdOnVhWSmEWzp72V1zIHXNaVRCqKjNAQGsryfm0LoJwsl1xFZreMUe7UOowgaOClW+LptT6Gle"
+        b"uVoqcFJX+XrGO7HgJW8slvKL9RpqP7KR5nD5ykFhAE4BtSVrP5KmsD4nQMcWisb9YM0ckeK3JmU2z0wMtavOOpsUdvZjgeeUSKW8nuMgE8Tpqcd0"
+        b"R7TJ2K3KssALBhmudpWJqFsk0AnBmjV7QLpcV+5f0L2gpBptoBOdzix8/xrFgurUCk5CsSbcXnerodzMZqoaCtp7KcFGB486cMWKZBqEjfsZ+fK1"
+        b"Nii+cstZXOvRWvdpXee2Hkerwd4112DTSXv3nln212HuFoZbX7p6otDd8HbbNiduVV3L5IwR22TvK5bT6C2lZK9YtHO+W32X7P8AA9AqFw=="
     ),
     'mods/workspace-chrome-green/nan.png': (
         b"eNoBCRL27YlQTkcNChoKAAAADUlIRFIAAAAoAAAAKAgGAAAAjP64bQAAAAlwSFlzAAAAAQAAAAEATyXE1gAAEABJREFUeJytWHtUU1e63+fEPHpO"
@@ -1913,6 +2079,22 @@ EMBEDDED_RESOURCES = {
         b"IWne8pP7SqrPHZTLY3+D3jEak4XlaZjjq+Six1T7vxzgwzJSMTCG9Q3okIYJRAyfRwsFapOZcJVPyYav2/wTwO49/w8mOW/5MpB47AAAAABJRU5E"
         b"rkJggs5Lzx4="
     ),
+    'mods/workspace-chrome-green/openai.svg': (
+        b"eNptVE1rYzkQvO+vEL5L1ld/LU4gextI2Nsc9mbYkAk8T8KMsYf8+qmWnr0LMdgS0pO6qruqtft5egk/3pbnu83r4WUTTq/P57/eft1tcsihdvw2"
+        b"4ddh+f7zbvPteHz/c7s9n8/p3NLbj5dtzTlvEWBzvzu+Hpfn+7/fn78/fNlt52r3vj9+C//ebZ5qTVWLBUtaS9lTMu0S1smRckxUSGJPVrIGTrlz"
+        b"vUzzACfKprEme8A+UwnrND4H3NQsmIoWvYnQkplIQIBb8UOSXiVIysY8Ls5h/UilhEFO/NYEv2KDWunskXMuDzewQ2mpkhnKufeLNKPQ5TMlkaLI"
+        b"vmaauNYv0zwxyccJEW7EiOAvFMFfqn0coqVcayg1cday7wkfKazTYIRYKtxjQRGyLqn0YjFlzR3HRLThgJDWfRLrOoZLMZpViYm1tBNkkca2VMCF"
+        b"kgor70Gh+H/ihJSbgmg9UUI4BhcaGD5OJqBlfbCz3gd35uxmKJX64A5PrNO8kah1hqK5NHHqgFeqTlxbuPIWpO/DVWHNHPJCSXtV3G6sdKqpNcgy"
+        b"Mp/prxAZ+3BYoUdDbUOxZJSr0zGrYZ3mWQaFrCgld+4fTwiJJbykRp5v15GcrpUHwcZEOG5S9WvBNZBl7mO4FlkFdRAm51t6hwUadVclV1hg1Jq8"
+        b"1iRjuNL2wi8onrY8NFSmh081D/9xlPpxKLCwcQOGEukj7FqgWlAQReaUSkGukuonvLDiTTgvvZW2n0qugl6IeS6IWHKvp0hYyvAWfhcH9+y2Yvk4"
+        b"IEm0mgtcW1miKxyHxNG92WjkhT7HgmwM1y5QAiIk69nfm1pNvjKEEJeYuY7hyr1qj0Pj5f/14lsio9tYs+8xfzyhMnh8vL+U2zJEiS5J05tOUgzE"
+        b"ziTjmbkZXlJDVZFyJ3g6rqbO9Ijey/4adLJPvRhHL45WhIh4u4TjcFdfvPOdEyA0+IItzBUsb2bdWZO5s33X3xackXlD/tls73f+tt//8RsEfkTG"
+    ),
+    'mods/workspace-chrome-green/anthropic.svg': (
+        b"eNo1j7tuwzAMRfd+BaHdFEW9rEI20Ewd0h/IVrSGZUCODUeI8/lRkxTgcg8uD8F4uY6wLXnoxDSPAq7TsB+WWycICNjUEXCb8/nSiVTK+i7lvu+4"
+        b"a1y2UTIRySoQfSxTyUP/cS5pW9bpJ8oniOt3SfDbiS/lUZNRoNEalRqNzqs2O3TBgXIYVPvJ5jQ3itBRy0DHep/Q2JA0emM4K9Qu6LppLfvkkcj+"
+        b"Q3jA9tU8VofV7kENhSpF7RVDxcyagZGDMo3FYKx7JXimk5B9/Hupf7sDXnpHhQ=="
+    ),
     'mods/workspace-status-green/metrics.py': (
         b"eNqFVt2O1DYUvs9TnIYLkjabnekuFZp2kIBSFYkCElRcrFYZb+LspCR2ajs7u6KgPk0frE/S79jJ/CwLzUXi2Mfn9zs/9745Hqw5vmjUsVRX1N+4"
         b"tVYnURzHr5SktsFL17TW1lGrRUW1NuTWkn6VpjJknXCDpQthFvT09e8ZdbLT5oaEqqhq7HsSlnppSqmcuJQ2j6K3uLvaaPPe9qKUR4HB0aWRUq2o"
@@ -1934,16 +2116,16 @@ EMBEDDED_RESOURCES = {
         b"QDuCWBRcPzHnLZcUFwVjvyjiIJsDLK9RkUNGpNF/mKn6lQ=="
     ),
     'layouts/my-green.json': (
-        b"eNrNWNty2jAQffdXZNxXoLbDUNJf6TCMbMm2JrLkkQSEZvj36obxRcbQkLRvYXd9jvbIe4nfg6enEMPw51PIGZPhTP/OCKMIbnPOKuV4VyZlpKBC"
-        b"OqwCmJowZdsjLjCj2hwt4kW8CpX9ZDDksUYW9eBAS0wgRzr4l3na4jb0AkOUAu6gWwgZI7uKXuwDoDZYCzDlgMLmsQ5kSlj22nVljEpEZZNv46iY"
-        b"QTsw/ipqkKF5Vipd0LzgSJ2hFXvq4An8Gw3B6jdlW65GnzpgCtlhCzkoVKDkOxR4Aj3JOvXmBAsp/En3dBzXsk/RptEKdPEnhL0qbltgCz2UdSDS"
-        b"uLxWQoSLUlPFkyAV1om/RMGVsBEhQKHy+RwhLPR/IETr1+bO1zBXvQTxzy6+Wa+4OKuFR4vQnaZXUP0cb67fOPkR+CDOf22aVjUAsQDJah30ON0V"
-        b"LJcXAzC9Yh01lhRkrwVnO2o0sUpc2iJHig2kRBPmgAibqCPo9Vqt5+MarQSpeNhVa7CP9Nbk8b1VqzVPGTz6kzxPuL9uqq2J+qBOokQ0nSSTeI8G"
-        b"z2qtAPV3DeUrEYCmWnzeCebuXRoWb8xp5sfmaI8AMWcnB3AU4Uhcee5tz9FIRM0Elm43kaz2HcN7iF6VfYuW0ToCURT6gxm/qtUBQ1nqljEb05Iw"
-        b"bm7ZAt18ypxlOzHNm0zxgizTd3kzLwcQG2IvcliAWvnWXp9eKn09uN+Hh79vG8n6bSPjdeRZf65Xq4+qTzdsCwNeIYGnfqepx+hbR8gxQWMlMtlB"
-        b"7qjnS0WnSKpJOrfEI9Gneyp+IsOsBLT4Nzmeqb8gywLLcpd+aZKO8r7kPNaN98V2g6d5RSfrfXPHXmvm/HOzQk1ttck6GnrMbvUSDT0lhtAU5NVV"
-        b"sXNc1QkgxLToN75zM7x1dZZA7sQnrMwW+AM7VbK+cd0dWUEDF9Mdre6zAq7U/zsmx8YpvldAcvw252oxWtRKWfe5IcfSdvK9HZXuSwPi6qYB2TKV"
-        b"LpZHFRItVknXd7kj22ljt2jHSXM6iPe4Pcz7w9s3rN0JsCTm24XyUT3lrJWDPMfZluhVRVyY3eSM9VeATXAK/gArSpNO"
+        b"eNrNWNtu4jAQfc9XVNlXYJMUIbq/skLIiZ3EqmNHtoGyFf++vhFycQi0tLtvZWZyjuc4c2neg6enEMPw11PIGZPhTP/OCKMIbnPOKuV4VyZlpKBC"
+        b"OqwCmJowZdsjLjCj2hwt4kW8CpX9ZDDksUYW9eBAS0wgRzr4t3na4jb0AkOUAu6gWwgZI7uKXuwDoDZYCzDlgMLmsQ5kSlj22nVljEpEZZNv46iY"
+        b"QTsw/ipqkKF5Vipd0LzgSJ2hFXvq4An8Bw3B6jdlW65GnzpgCtlhCzkoVKDkOxR4Aj3JOvXmBAsp/En3dBzXsk/RptEKdPEnhL0qbltgCz2UdSDS"
+        b"uLxWQoSLUlPFkyAV1om/RMGVsBEhQKHy+RohLPR/IETr1+bO1zBXvQTxry6+Wa+4OKuFR4vQnaZXUP0cb67feP0S+CDOf22aVjUAsQDJah30ON0V"
+        b"LJcXAzC9Yh01lhRkrwVnO2o0sUpc2iJHig2kRBPmgAibqCPo9Vqt5+MarQSpeNhVa7DP9Nbk8b1VqzVPGTz6kzxPuA831dZEfVAnUSKaTpJJvEeD"
+        b"Z7VWgPq7hvKVCEBTLT7vBHP3Lg2LN+Y082NztEeAmLOTAziKcCSuPPe252gkomYCS7ebSFb7juE9RK/KfkTLaB2BKAr9wYxf1eqAoSx1y5iNaUkY"
+        b"N7dsgW4+Zc6ynZjmTaZ4QZbpu7yZlwOIDbEXOSxArXxrr08vlb4e3O/Dw9+3jWT9tpHxOvKsP9er1UfVpxu2hQGvkMBTv9PUY/StI+SYoLESmewg"
+        b"d9TzpaJTJNUknVvikejTPRU/kWFWAlr8mxzP1N+QZYFluUu/NUlHeV9yHuvG+2K7wdO8opP1vrljrzVz/rlZoaa22mQdDT1mt3qJhp4SQ2gK8uqq"
+        b"2Dmu6gQQYlr0G9+5Gd66Oksgd+ILVmYL/ImdKlnfuO6OrKCBi+mOVvdZAVfq/x2TY+MUPysgOX6bc7UYLWqlrPvckGNpO/nejkr3pQFxddOAbJlK"
+        b"F8ujCokWq6Tru9yR7bSxW7TjpDkdxHvcHub94e0b1u4EWBLz7UL5qJ5y1spBnuNsS/SqIi7MbnLG+ivAJjgFfwGNuJNW"
     ),
     'themes/verde-neon-cyber.json': (
         b"eNp9ksFygyAQhu95CsdeewAlG9MbSeQlOp2OQZIwGnBQm0Mm716FhGDGFi/s/7Hs7i/XRRTF+4JXR6N7VcYfUfyGCMoQjd9HdNBGBIjZ5VArasE7"
@@ -2193,7 +2375,8 @@ def finish_plan(result: dict, dst: Path, output: Tree, *, dry_run: bool, backup:
     previous = None
     if dst.exists() or dst.is_symlink():
         installed = tree_entries(dst)
-        extra = sorted(set(installed) - set(output) - HERDR_GENERATED)
+        retired = {Path(name) for name in RETIRED.get(result.get("mod", ""), ())}
+        extra = sorted(set(installed) - set(output) - HERDR_GENERATED - retired)
         kept = [path for path in extra if path.name.endswith(PRESERVED_SUFFIXES)]
         extra = [path for path in extra if path not in kept]
         if extra:
