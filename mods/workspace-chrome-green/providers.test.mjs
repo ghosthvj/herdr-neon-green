@@ -15,6 +15,18 @@ test('only the shape the layout marks footer draws and polls the meters', () => 
   assert.equal(footerCopy('{not json'), false);
 });
 
+test('footerCopy walks deep, array and cyclic shapes and requires footer === true', () => {
+  assert.equal(footerCopy(), false);
+  assert.equal(footerCopy({ props: { footer: true } }), true);
+  assert.equal(footerCopy({ pane: { props: { footer: true } } }), true);
+  assert.equal(footerCopy([{ footer: true }]), true);
+  assert.equal(footerCopy({ a: { b: { c: { footer: true } } } }), true);
+  assert.equal(footerCopy({ footer: 1 }), false);
+  assert.equal(footerCopy('footer:true'), false);
+  const cyc = {}; cyc.self = cyc;
+  assert.equal(footerCopy(cyc), false);
+});
+
 test('count groups thousands', () => {
   assert.equal(count(14000), '14,000');
   assert.equal(count(3210.4), '3,210');

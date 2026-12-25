@@ -25,8 +25,8 @@ adopted the shared cache.
   footer-only polling assertions in `tests/test_refresh_mod_clones.py` (S1, S2, S3).
 - T2 — `footerCopy` in `providers.js`; footer-only polling in the clone patch
   (`refresh-mod-clones.py` `CREDITS_METHODS` + import) and the reference clone `main.js`;
-  bundle sync (S1-S3) — commit: pending
-- T3 — docs (`docs/guia-tecnica.md`), full suites, bundle check (S3) — commit: pending
+  bundle sync (S1-S3) — commit: 391deab
+- T3 — docs (`docs/guia-tecnica.md`), full suites, bundle check (S3) — commit: 391deab
 
 ## Log
 
@@ -39,3 +39,17 @@ adopted the shared cache.
   `init` then returns at the `due()` gate and only ever read `shared(CREDITS_KEY/OTHER)` once at
   init (`main.js:30-32`). A Settings layout change remounts the block and re-reads the cache,
   which is why it came back then.
+- L3 (evidence, this session): RED observed before the fix (node: "does not provide an export named
+  'footerCopy'"; python: 2 failures in RefreshCreditsFooter). GREEN after: node 37/37, `python3 -m
+  unittest discover -s tests` 142 OK / 6 skipped, `python3 tools/sync-refresh-bundle.py --check`
+  clean, reference clone parity with the patched upstream `True`. Risk: item 6 — the gpui runtime
+  path (`props()` in `init`, the 60 s timer) has no runnable harness in this repo, so the gate is
+  covered by the pure `footerCopy` test and the patcher text assertions; independent verification
+  launched.
+- L4 (independent verification, gentle-ai-verify): S1 met at code/static level (runtime path
+  unverified, Risk item 6), S2 met at text/helper level, S3 met. Ran node 37/37 (exit 0),
+  unittest 142 OK / 6 skipped (exit 0), `sync-refresh-bundle --check` clean (exit 0), clone parity
+  `True` (exit 0), 17 extra `footerCopy` shape probes 17/17. Diff review: the brand copy returns
+  from `init` before `fitFooter`/`refreshCredits`/timer, nothing else relied on it, no shipped
+  behavior changed outside the gate. Its durable-regression probe (arrays, deep nesting, cycles,
+  `footer: 1`, `'footer:true'`) is now in `providers.test.mjs`.
