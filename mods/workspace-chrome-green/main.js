@@ -1,7 +1,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Progress, ProgressTrack, ProgressIndicator, Tabs, Tab } from "gpui-base";
 import { theme, run, props, window, shared, setShared, updates, layout, home, readTextFile, exec, machines } from "herdr";
-import { CREDITS_KEY, CREDITS_OTHER, CREDITS_ACTIVE, CREDITS_ROUTE, CREDITS_TICK, due, localProviders, fetchProviders, remoteCredits, creditColor, creditPercent, creditPercentText, readingTitle, readingTooltip, panelNum, activeId, sameCredits, sameReading, creditsUrl, openUrlArgv } from "./providers.js";
+import { CREDITS_KEY, CREDITS_OTHER, CREDITS_ACTIVE, CREDITS_ROUTE, CREDITS_TICK, due, footerCopy, localProviders, fetchProviders, remoteCredits, creditColor, creditPercent, creditPercentText, readingTitle, readingTooltip, panelNum, activeId, sameCredits, sameReading, creditsUrl, openUrlArgv } from "./providers.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -25,11 +25,18 @@ function toggleSidebar() {
 }
 
 export default class WorkspaceChrome extends View {
-  init(_props, cx) {
+  init(p, cx) {
     // The last readings survive a redraw; the timer is the only thing that pays for new ones.
     this.nanReadings = shared(CREDITS_KEY) ?? null;
     this.otherReadings = shared(CREDITS_OTHER) ?? {};
     this.activeTab = shared(CREDITS_ACTIVE) ?? null;
+    // The brand and the footer are this mod mounted twice and share one module: only the
+    // footer draws the meters, so only it polls and resizes its block. The brand asked
+    // first in layout order and spent due()'s interval, so the footer kept the empty
+    // cache it read here until a layout change remounted it.
+    let live = p;
+    try { live = props() ?? p; } catch { live = p; }
+    if (!footerCopy(live, p)) return;
     this.fitFooter(this.allReadings(), activeId(this.allReadings(), this.activeTab));
     this.refreshCredits(cx);
     cx.timer.every(CREDITS_TICK, cx => this.refreshCredits(cx));

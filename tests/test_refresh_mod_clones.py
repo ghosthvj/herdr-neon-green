@@ -2059,12 +2059,27 @@ class RefreshCreditsFooter(unittest.TestCase):
         self.assertIn('setShared(CREDITS_KEY, nan);', text)
         self.assertIn('setShared(CREDITS_OTHER, others);', text)
 
+    def test_only_the_footer_copy_polls_the_usage_endpoints(self):
+        # The brand block and the footer are the same mod mounted twice and share one
+        # module: the brand, mounted first, spent due()'s interval and the footer kept
+        # the empty cache it read at init, so the meters only came back when a layout
+        # change remounted the block.
+        text = self.patched()
+        self.assertIn('try { live = props() ?? p; } catch { live = p; }', text)
+        self.assertIn('if (!footerCopy(live, p)) return;', text)
+        self.assertLess(text.index('if (!footerCopy(live, p)) return;'),
+                        text.index('this.refreshCredits(cx);'))
+        self.assertLess(text.index('if (!footerCopy(live, p)) return;'),
+                        text.index('cx.timer.every(CREDITS_TICK'))
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/providers.js').decode('utf-8')
+        self.assertIn('export function footerCopy', helper)
+
     def test_the_clone_reads_pis_own_credentials_and_asks_the_usage_endpoints(self):
         # S3: the providers come from Pi's auth store (both agent folders, api_key and
         # oauth shapes, expired entries and !command keys skipped).
         text = self.patched()
         self.assertIn('import { theme, run, props, window, shared, setShared, updates, layout, home, readTextFile, exec, machines } from "herdr";', text)
-        self.assertIn('import { CREDITS_KEY, CREDITS_OTHER, CREDITS_ACTIVE, CREDITS_ROUTE, CREDITS_TICK, due, localProviders, fetchProviders, remoteCredits, creditColor, creditPercent, creditPercentText, readingTitle, readingTooltip, panelNum, activeId, sameCredits, sameReading, creditsUrl, openUrlArgv } from "./providers.js";', text)
+        self.assertIn('import { CREDITS_KEY, CREDITS_OTHER, CREDITS_ACTIVE, CREDITS_ROUTE, CREDITS_TICK, due, footerCopy, localProviders, fetchProviders, remoteCredits, creditColor, creditPercent, creditPercentText, readingTitle, readingTooltip, panelNum, activeId, sameCredits, sameReading, creditsUrl, openUrlArgv } from "./providers.js";', text)
         self.assertIn('localProviders(async path => readTextFile(path), home())', text)
         self.assertIn('let next = await fetchProviders(fetch, providers);', text)
         helper = refresh.embedded_resource('mods/workspace-chrome-green/providers.js').decode('utf-8')

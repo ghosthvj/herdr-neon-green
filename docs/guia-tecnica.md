@@ -629,7 +629,11 @@ El tamaño 11.5 se pide como `text_size(9.5)`: el bump de +2 px de los clones de
 (`SIZE_MAP`) lo convierte en 11.5, igual que el diseño.
 
 Los datos salen de tres endpoints, todos **GET** y JSON, y se consultan **una vez por minuto**
-(`CREDITS_TICK = 60000`), compartiendo las lecturas entre las dos copias del mod (brand y footer):
+(`CREDITS_TICK = 60000`). El brand y el footer son el mismo mod montado dos veces y comparten
+módulo: el layout marca con `props.footer` a la copia que dibuja los medidores, y **solo esa
+copia consulta** (`footerCopy`); la del brand no consulta ni consume el intervalo de `due()`, así
+que el footer encuentra la cache compartida al arrancar en frío en lugar de quedarse vacío hasta
+que un cambio de layout lo remonta:
 
 - **NaN**: `GET https://api.nan.builders/v1/usage?start_date=<hoy>&end_date=<hoy>` con la key como
   `Authorization: Bearer`. Devuelve `credits` del período de facturación actual (`allowance`,

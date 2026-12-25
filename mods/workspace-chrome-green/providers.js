@@ -24,6 +24,29 @@ export function due(now = Date.now()) {
   return true;
 }
 
+// The brand block and the sidebar footer mount the same mod twice, and the layout marks
+// the copy that draws the meters with props.footer. Herdr hands props through `props()`
+// and a host may pass the JSON string or nest them, so every shape is walked. Only the
+// footer copy polls: the brand draws no meters and, mounted first, it spent the interval
+// in `due()`, so the footer kept the empty cache it read at init and the meters only came
+// back when a layout change remounted the block.
+export function footerCopy(...shapes) {
+  const queue = shapes.filter(Boolean);
+  const seen = new Set();
+  while (queue.length) {
+    let value = queue.shift();
+    if (typeof value === 'string') {
+      if (!value.trim().startsWith('{')) continue;
+      try { value = JSON.parse(value); } catch { continue; }
+    }
+    if (!value || typeof value !== 'object' || seen.has(value)) continue;
+    seen.add(value);
+    if (value.footer === true) return true;
+    for (const item of Object.values(value)) if (item) queue.push(item);
+  }
+  return false;
+}
+
 // 14,000 — grouped by thousands without depending on Intl in the mod runtime.
 export const count = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
