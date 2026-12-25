@@ -1,7 +1,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Progress, ProgressTrack, ProgressIndicator, Tabs, Tab } from "gpui-base";
 import { theme, run, props, window, shared, setShared, updates, layout, home, readTextFile, exec, machines } from "herdr";
-import { CREDITS_KEY, CREDITS_OTHER, CREDITS_ACTIVE, CREDITS_ROUTE, CREDITS_TICK, due, footerCopy, localProviders, fetchProviders, remoteCredits, creditColor, creditPercent, creditPercentText, readingTitle, readingTooltip, panelNum, activeId, sameCredits, sameReading, creditsUrl, openUrlArgv } from "./providers.js";
+import { CREDITS_KEY, CREDITS_OTHER, CREDITS_ACTIVE, CREDITS_ROUTE, CREDITS_TICK, CREDITS_RETRY, creditsWait, due, footerCopy, localProviders, fetchProviders, remoteCredits, creditColor, creditPercent, creditPercentText, readingTitle, readingTooltip, panelNum, activeId, sameCredits, sameReading, creditsUrl, openUrlArgv } from "./providers.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -38,8 +38,11 @@ export default class WorkspaceChrome extends View {
     try { live = props() ?? p; } catch { live = p; }
     if (!footerCopy(live, p)) return;
     this.fitFooter(this.allReadings(), activeId(this.allReadings(), this.activeTab));
+    // The timer ticks every few seconds and `due` decides which of those ticks asks: a
+    // minute once a reading is on screen, seconds while the first one is still missing.
+    this.tries = 0;
     this.refreshCredits(cx);
-    cx.timer.every(CREDITS_TICK, cx => this.refreshCredits(cx));
+    cx.timer.every(CREDITS_RETRY, cx => this.refreshCredits(cx));
   }
 
   // The readings come from each provider's usage endpoint, with the credentials the
@@ -51,7 +54,8 @@ export default class WorkspaceChrome extends View {
     if (this.creditsBusy) return;
     // The brand and the footer are two copies of this mod sharing the module: one
     // question per interval, whichever copy asks first.
-    if (!due()) return;
+    if (!due(Date.now(), creditsWait(Object.keys(this.allReadings()).length > 0, this.tries))) return;
+    this.tries += 1;
     this.creditsBusy = true;
     try {
       const providers = await localProviders(async path => readTextFile(path), home());

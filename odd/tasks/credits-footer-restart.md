@@ -18,6 +18,12 @@ adopted the shared cache.
   mods/workspace-chrome-green/providers.test.mjs`, `python3 -m unittest discover -s tests`,
   `python3 tools/sync-refresh-bundle.py --check` clean, and the reference clone
   `mods/workspace-chrome-green/main.js` equals what the patcher generates.
+- **S4** — L1 follow-up: "el comportamiento ahora es el siguiente, al abrir herdr-app no sale el
+  bloque con el uso de las suscripciones, pero al pasar un tiempo si aparece sin tener que
+  cambiar de layout". The first reading must not wait a whole minute after a cold start: while no
+  provider has a reading the footer asks again every 5 s (`CREDITS_RETRY`), bounded to the first
+  `CREDITS_EAGER = 6` attempts, then settles on the minute cadence (`creditsWait`); with a
+  reading on screen the interval is the minute as before.
 
 ## Tasks
 
@@ -27,6 +33,9 @@ adopted the shared cache.
   (`refresh-mod-clones.py` `CREDITS_METHODS` + import) and the reference clone `main.js`;
   bundle sync (S1-S3) — commit: 391deab
 - T3 — docs (`docs/guia-tecnica.md`), full suites, bundle check (S3) — commit: 391deab
+- T4 — eager retries while no reading is shown: `creditsWait`/`due(now, wait)` in `providers.js`,
+  5 s timer in the clone patch and reference clone (S4) — commit: pending
+- T5 — docs (`docs/guia-tecnica.md`), suites, bundle check, parity (S3, S4) — commit: pending
 
 ## Log
 
@@ -53,3 +62,16 @@ adopted the shared cache.
   from `init` before `fitFooter`/`refreshCredits`/timer, nothing else relied on it, no shipped
   behavior changed outside the gate. Its durable-regression probe (arrays, deep nesting, cycles,
   `footer: 1`, `'footer:true'`) is now in `providers.test.mjs`.
+- L5 (user, verbatim): "el comportamiento ahora es el siguiente, al abrir herdr-app no sale el
+  bloque con el uso de las suscripciones, pero al pasar un tiempo si aparece sin tener que
+  cambiar de layout". Diagnosis: `due()` stamps the interval before the attempt; at a cold start
+  the first attempt returns empty (the Herdr machine / its SSH are still coming up, and there
+  are no local credentials so the probe is remote), `changed` is false so nothing is written and
+  nothing redraws, and the next question only goes out at the 60 s tick — the block appearing
+  "after a while" on its own. Fix: the footer timer ticks every 5 s and `due(now, wait)` waits
+  `creditsWait(hasReading, tries)` — 5 s while nothing is on screen, capped at
+  `CREDITS_EAGER = 6` attempts, then the minute cadence and always the minute once a reading
+  exists. RED: node missing exports `CREDITS_EAGER`/`creditsWait`/`CREDITS_RETRY`; python 3
+  failures + 1 error. GREEN: node 40/40, unittest 143 OK / 6 skipped, bundle check clean, clone
+  parity `True`. Risk: item 6 (the 5 s timer and `due` gating in the gpui runtime have no runnable
+  harness; covered by the pure helpers plus patcher text assertions).

@@ -2053,11 +2053,23 @@ class RefreshCreditsFooter(unittest.TestCase):
 
     def test_the_clone_asks_once_a_minute_and_keeps_the_readings_shared(self):
         text = self.patched()
-        self.assertIn('cx.timer.every(CREDITS_TICK, cx => this.refreshCredits(cx));', text)
+        self.assertIn('cx.timer.every(CREDITS_RETRY, cx => this.refreshCredits(cx));', text)
         self.assertIn('this.nanReadings = shared(CREDITS_KEY) ?? null;', text)
         self.assertIn('this.otherReadings = shared(CREDITS_OTHER) ?? {};', text)
         self.assertIn('setShared(CREDITS_KEY, nan);', text)
         self.assertIn('setShared(CREDITS_OTHER, others);', text)
+
+    def test_the_first_reading_retries_in_seconds_before_settling_to_a_minute(self):
+        # A cold start fails the first attempt (the Herdr machine and its SSH are still
+        # coming up): due() had already spent the interval, so the meters stayed out for a
+        # whole minute. Without a reading the timer asks again every few seconds, bounded.
+        text = self.patched()
+        self.assertIn('this.tries = 0;', text)
+        self.assertIn('creditsWait(Object.keys(this.allReadings()).length > 0, this.tries)', text)
+        self.assertIn('this.tries += 1;', text)
+        helper = refresh.embedded_resource('mods/workspace-chrome-green/providers.js').decode('utf-8')
+        self.assertIn('export function creditsWait', helper)
+        self.assertIn('export const CREDITS_RETRY', helper)
 
     def test_only_the_footer_copy_polls_the_usage_endpoints(self):
         # The brand block and the footer are the same mod mounted twice and share one
@@ -2070,7 +2082,7 @@ class RefreshCreditsFooter(unittest.TestCase):
         self.assertLess(text.index('if (!footerCopy(live, p)) return;'),
                         text.index('this.refreshCredits(cx);'))
         self.assertLess(text.index('if (!footerCopy(live, p)) return;'),
-                        text.index('cx.timer.every(CREDITS_TICK'))
+                        text.index('cx.timer.every(CREDITS_RETRY'))
         helper = refresh.embedded_resource('mods/workspace-chrome-green/providers.js').decode('utf-8')
         self.assertIn('export function footerCopy', helper)
 
@@ -2079,7 +2091,7 @@ class RefreshCreditsFooter(unittest.TestCase):
         # oauth shapes, expired entries and !command keys skipped).
         text = self.patched()
         self.assertIn('import { theme, run, props, window, shared, setShared, updates, layout, home, readTextFile, exec, machines } from "herdr";', text)
-        self.assertIn('import { CREDITS_KEY, CREDITS_OTHER, CREDITS_ACTIVE, CREDITS_ROUTE, CREDITS_TICK, due, footerCopy, localProviders, fetchProviders, remoteCredits, creditColor, creditPercent, creditPercentText, readingTitle, readingTooltip, panelNum, activeId, sameCredits, sameReading, creditsUrl, openUrlArgv } from "./providers.js";', text)
+        self.assertIn('import { CREDITS_KEY, CREDITS_OTHER, CREDITS_ACTIVE, CREDITS_ROUTE, CREDITS_TICK, CREDITS_RETRY, creditsWait, due, footerCopy, localProviders, fetchProviders, remoteCredits, creditColor, creditPercent, creditPercentText, readingTitle, readingTooltip, panelNum, activeId, sameCredits, sameReading, creditsUrl, openUrlArgv } from "./providers.js";', text)
         self.assertIn('localProviders(async path => readTextFile(path), home())', text)
         self.assertIn('let next = await fetchProviders(fetch, providers);', text)
         helper = refresh.embedded_resource('mods/workspace-chrome-green/providers.js').decode('utf-8')

@@ -633,7 +633,12 @@ Los datos salen de tres endpoints, todos **GET** y JSON, y se consultan **una ve
 módulo: el layout marca con `props.footer` a la copia que dibuja los medidores, y **solo esa
 copia consulta** (`footerCopy`); la del brand no consulta ni consume el intervalo de `due()`, así
 que el footer encuentra la cache compartida al arrancar en frío en lugar de quedarse vacío hasta
-que un cambio de layout lo remonta:
+que un cambio de layout lo remonta. El timer del footer tiquea cada `CREDITS_RETRY = 5000` y
+`due(now, creditsWait(hasReading, tries))` decide qué tick pregunta: **cada minuto** con una
+lectura en pantalla y **cada 5 s** mientras ninguna llegó (un arranque en frío falla el primer
+intento porque el machine de Herdr o su SSH todavía está subiendo, y esperar el minuto entero
+dejaba los medidores afuera hasta el primer reintento; a los `CREDITS_EAGER = 6` intentos vuelve
+al minuto aunque no haya proveedor logueado):
 
 - **NaN**: `GET https://api.nan.builders/v1/usage?start_date=<hoy>&end_date=<hoy>` con la key como
   `Authorization: Bearer`. Devuelve `credits` del período de facturación actual (`allowance`,

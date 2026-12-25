@@ -12,16 +12,28 @@ export const CREDITS_ROUTE = "nan.credits.route";
 // The usage endpoints allow far more than one query a minute: one a minute is
 // plenty for a glance, and leaves room for the two copies of this mod.
 export const CREDITS_TICK = 60000;
+// While no provider has a reading yet (a cold start, where the Herdr machine and its SSH
+// are still coming up) the next question comes back in seconds: `due()` has already spent
+// the interval, so waiting a full minute left the meters out until the first retry.
+export const CREDITS_RETRY = 5000;
+export const CREDITS_EAGER = 6;
 // Where Pi keeps the credentials of the session, under home.
 export const AGENT_DIRS = [".gentle-shell/agent", ".pi/agent"];
 
 // The brand and the footer are two copies of the same mod and share this module:
 // one question per interval, whichever copy asks first.
 let askedAt = 0;
-export function due(now = Date.now()) {
-  if (now - askedAt < CREDITS_TICK - 5000) return false;
+export function due(now = Date.now(), wait = CREDITS_TICK) {
+  if (now - askedAt < wait - Math.min(5000, wait >> 1)) return false;
   askedAt = now;
   return true;
+}
+
+// How long the next question waits: a minute once a reading is on screen, or a few
+// seconds while the first one is still missing, bounded so a session with no logged-in
+// provider falls back to the minute instead of asking forever.
+export function creditsWait(hasReading, tries) {
+  return hasReading || tries >= CREDITS_EAGER ? CREDITS_TICK : CREDITS_RETRY;
 }
 
 // The brand block and the sidebar footer mount the same mod twice, and the layout marks

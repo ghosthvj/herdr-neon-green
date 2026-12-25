@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { AGENT_DIRS, CREDITS_URL, CREDITS_URLS, REMOTE_PROBE, activeId, claudeFromUsage, codexAccount, codexFromUsage, count, creditColor, creditName, creditNumbers, creditPercent, creditPercentText, creditsFromUsage, creditsLabel, creditsTooltip, creditsUrl, due, fetchClaudeUsage, footerCopy, fetchCodexUsage, fetchCredits, fetchProviders, jwtAccountId, localProviders, machineOrder, nanKey, nanKeyFrom, openUrlArgv, panelNum, providersFromStore, pythonOrder, readingTitle, readingTooltip, readingsFromAnswers, remoteCredits, resetsText, sameCredits, sameReading } from './providers.js';
+import { AGENT_DIRS, CREDITS_EAGER, CREDITS_RETRY, CREDITS_TICK, CREDITS_URL, CREDITS_URLS, REMOTE_PROBE, activeId, claudeFromUsage, codexAccount, codexFromUsage, count, creditColor, creditName, creditNumbers, creditPercent, creditPercentText, creditsFromUsage, creditsLabel, creditsTooltip, creditsUrl, creditsWait, due, fetchClaudeUsage, footerCopy, fetchCodexUsage, fetchCredits, fetchProviders, jwtAccountId, localProviders, machineOrder, nanKey, nanKeyFrom, openUrlArgv, panelNum, providersFromStore, pythonOrder, readingTitle, readingTooltip, readingsFromAnswers, remoteCredits, resetsText, sameCredits, sameReading } from './providers.js';
 
 test('only the shape the layout marks footer draws and polls the meters', () => {
   assert.equal(footerCopy({ footer: true }), true);
@@ -25,6 +25,23 @@ test('footerCopy walks deep, array and cyclic shapes and requires footer === tru
   assert.equal(footerCopy('footer:true'), false);
   const cyc = {}; cyc.self = cyc;
   assert.equal(footerCopy(cyc), false);
+});
+
+test('a reading waits a minute for the next question, none waits only seconds', () => {
+  assert.equal(creditsWait(true, 0), CREDITS_TICK);
+  assert.equal(creditsWait(true, 99), CREDITS_TICK);
+  assert.equal(creditsWait(false, 0), CREDITS_RETRY);
+  assert.equal(creditsWait(false, CREDITS_EAGER - 1), CREDITS_RETRY);
+  assert.equal(creditsWait(false, CREDITS_EAGER), CREDITS_TICK);
+});
+
+test('a failed first attempt does not hold the next question for a whole minute', () => {
+  assert.equal(due(1000000, CREDITS_TICK), true);
+  assert.equal(due(1001000, CREDITS_RETRY), false);
+  assert.equal(due(1005000, CREDITS_RETRY), true);
+  assert.equal(due(1030000, CREDITS_TICK), false);
+  assert.equal(due(1060000, CREDITS_TICK), true);
+  assert.equal(due(1061000, CREDITS_TICK), false);
 });
 
 test('count groups thousands', () => {
