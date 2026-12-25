@@ -34,8 +34,8 @@ adopted the shared cache.
   bundle sync (S1-S3) — commit: 391deab
 - T3 — docs (`docs/guia-tecnica.md`), full suites, bundle check (S3) — commit: 391deab
 - T4 — eager retries while no reading is shown: `creditsWait`/`due(now, wait)` in `providers.js`,
-  5 s timer in the clone patch and reference clone (S4) — commit: pending
-- T5 — docs (`docs/guia-tecnica.md`), suites, bundle check, parity (S3, S4) — commit: pending
+  5 s timer in the clone patch and reference clone (S4) — commit: 25e5d81
+- T5 — docs (`docs/guia-tecnica.md`), suites, bundle check, parity (S3, S4) — commit: 25e5d81
 
 ## Log
 
@@ -75,3 +75,12 @@ adopted the shared cache.
   failures + 1 error. GREEN: node 40/40, unittest 143 OK / 6 skipped, bundle check clean, clone
   parity `True`. Risk: item 6 (the 5 s timer and `due` gating in the gpui runtime have no runnable
   harness; covered by the pure helpers plus patcher text assertions).
+- L6 (independent verification, gentle-ai-verify): S4 met at helper/static level (runtime
+  unverified, Risk item 6), S3 met, S1/S2 parity intact. node 40/40, unittest 143 OK / 6 skipped,
+  bundle check clean, clone parity `True`, static gating probe all true. Advisory: `due(now, 5000)`
+  opens at 2500 ms from the generic slack; the only caller is the 5 s timer, so the real cadence
+  stays 5 s and the minute slack is unchanged.
+- Slice boundary: 3 commits (391deab, 361be42, 25e5d81), ~447 authored changed lines — past the
+  ~400-line unit, mostly the regenerated embedded providers.js in refresh-mod-clones.py; one
+  behavior (the footer meters on a cold start), so it ships as one unit. Delivery shape (single PR
+  or chained) left to the human; nothing pushed.
