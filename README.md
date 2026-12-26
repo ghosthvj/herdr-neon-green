@@ -237,6 +237,30 @@ Un archivo binario queda **sólo lectura**. Las teclas, de nuevo, sólo llegan d
 1. Copia [`gentle-shell/themes/verde-neon-cyber.json`](gentle-shell/themes/verde-neon-cyber.json) a `~/.gentle-shell/agent/themes/` (o a la carpeta `themes/` de `PI_CODING_AGENT_DIR`, si lo usas). Créala si no existe.
 2. En Gentle Shell, ejecuta `/gentle:customize` y elige **Neon-Green** en **Theme**.
 
+## Tema de la app Gentle Shell (`gentle-shell-gpui`)
+
+Tres variantes de la misma paleta, cada una con su fondo animado propio. Van en la carpeta de temas de la app, **no** en `~/.gentle-shell/agent/themes/`: el esquema de Pi rechaza la clave `background`.
+
+| Tema | Archivos | Fondo animado |
+|---|---|---|
+| **Verde Neon Matrix** | `verde-neon-matrix.json` + `verde-neon-matrix.js` | Escena ASCII de lluvia de glifos: columnas verdes, una cyan y una magenta cada tanto, con velo `0.5` sobre la conversación. |
+| **Verde Neon Horizonte** | `verde-neon-horizonte.json` | Capas GPU: estrellas, aurora verde→cyan, siluetas `@still`, agua con destellos y lluvia fina de partículas; velo `0.35`. |
+| **Verde Neon Brasas** | `verde-neon-brasas.json` | Dos halos radiales que respiran en las esquinas, polvo y brasas neón flotando; velo `0.2`, sin shaders ni escena. |
+
+1. Copia `gentle-shell-gpui/themes/` a la carpeta de datos de la app, dentro de `themes/`:
+
+   | Sistema | Carpeta |
+   |---|---|
+   | Linux | `~/.local/share/gentle-shell-gpui/themes/` (o `$XDG_DATA_HOME/gentle-shell-gpui/themes/`) |
+   | macOS | `~/Library/Application Support/gentle-shell-gpui/themes/` |
+   | Windows | `%APPDATA%\gentle-shell-gpui\themes\` |
+
+   El `.json` y, solo para Matrix, su `.js` al lado. Si usás `GENTLE_SHELL_GPUI_DATA_DIR`, es esa carpeta.
+2. La app relee la carpeta cada 2 s: no hace falta reiniciar. Elegí el tema en **Configuration › Theme › Animated backgrounds** y mirá el costo del cuadro en `themes/previews/<stem>.txt` y los cuatro momentos en `previews/<stem>.png`, que la app escribe solos.
+3. **Scene motion** (Configuración › Appearance) decide el ritmo: Fluid 60 fps, Smooth 20 (por defecto), Calm 12, Still; en batería o con `prefers-reduced-motion` se aquieta solo. **Decorations** esconde el fondo sin cambiar los colores, y **Transparency** deja ver el fondo a través de los paneles de vidrio.
+
+Diseño: [`design/fondo-animado-gpui/`](design/fondo-animado-gpui/) tiene los tres artboards (Lluvia Matrix, Horizonte Neón, Brasas y scanlines) que estas variantes implementan, y [`design/system.md`](design/system.md) los tokens que comparten.
+
 ## Más
 
 [Guía técnica](docs/guia-tecnica.md): qué se tocó en cada mod, por qué, cómo cambiar el logo o el tamaño del fondo, y cómo diagnosticar cuando algo no se ve.
