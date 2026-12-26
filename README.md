@@ -243,7 +243,7 @@ Tres variantes de la misma paleta, cada una con su fondo animado propio. Van en 
 
 | Tema | Archivos | Fondo animado |
 |---|---|---|
-| **Verde Neon Matrix** | `verde-neon-matrix.json` + `verde-neon-matrix.js` | Escena ASCII de lluvia de glifos: columnas verdes, una cyan y una magenta cada tanto, con velo `0.5` sobre la conversación. |
+| **Verde Neon Matrix** | `verde-neon-matrix.json` + `verde-neon-matrix.js` | Escena de lluvia de glifos: columnas verdes, una cyan y una magenta cada tanto, con velo `0.5` sobre la conversación. Dibuja siempre las mismas formas, así la ventana interpola el movimiento entre cuadros calculados (20/60 fps). |
 | **Verde Neon Horizonte** | `verde-neon-horizonte.json` | Capas GPU: estrellas, aurora verde→cyan, siluetas `@still`, agua con destellos y lluvia fina de partículas; velo `0.35`. |
 | **Verde Neon Brasas** | `verde-neon-brasas.json` | Dos halos radiales que respiran en las esquinas, polvo y brasas neón flotando; velo `0.2`, sin shaders ni escena. |
 

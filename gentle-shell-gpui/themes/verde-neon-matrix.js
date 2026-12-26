@@ -1,69 +1,85 @@
-// Matrix rain for the Verde Neon Matrix theme: neon columns of glyphs falling
-// over the theme's background, a cyan column here and there and a magenta one
-// rarely. ASCII cells, so the grid keeps its size on any window and the scene
-// stays cheap: one hash per lit cell, tables rebuilt only when the grid or the
-// frame changes. Every name is prefixed so nothing clashes with the kit.
+// Matrix rain for the Verde Neon Matrix theme, as a pixel scene.
+//
+// It draws the same glyphs, in the same order, every frame — one per slot of
+// each column, faded with alpha 0 instead of dropped — so the app sees the
+// frame following the last one and moves the glyphs between computed frames
+// itself (smooth at 20 or 60 fps) while this script runs at its calm rate.
+// A slot reaching the bottom leaves through a fade margin and comes back in
+// from the top already invisible, so the jump never flies across the window.
 const VN_SET = 'ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789ABCDEF<>/\\=+*';
 const VN_GREEN = '#39FF14', VN_CYAN = '#00F0FF', VN_MAGENTA = '#FF00E5';
 const VN_HEAD = '#D7FFE8', VN_LIT = '#B6FFA6', VN_MID = '#2A8A3A', VN_TAIL = '#1E4D35';
 
-let vnCols = { cols: -1, rows: -1, items: null };
-const vnColumnData = (cols, rows) => {
-  if (vnCols.cols === cols && vnCols.rows === rows) return vnCols.items;
-  const items = [];
-  for (let x = 0; x < cols; x++) {
-    const near = hash(x, 1) > 0.55;
-    const k = hash(x, 6);
-    items.push({
-      // Rows per second: near columns fall faster and run longer trails.
-      speed: (near ? 5.5 : 2.4) + hash(x, 2) * (near ? 4.5 : 2.2),
-      phase: hash(x, 3) * 1000,
-      trail: Math.max(4, Math.round(rows * ((near ? 0.34 : 0.19) + hash(x, 4) * (near ? 0.26 : 0.14)))),
-      alpha: near ? 1 : 0.5,
-      color: k < 0.9 ? VN_GREEN : (k < 0.985 ? VN_CYAN : VN_MAGENTA),
-      glitch: hash(x, 7) > 0.9,
+let vnLayout = { w: -1, h: -1, margin: 0, cols: null };
+const vnLayoutFor = (W, H) => {
+  if (vnLayout.w === W && vnLayout.h === H) return vnLayout;
+  const count = Math.max(22, Math.min(70, Math.round(W / 24)));
+  const step = W / count;
+  const margin = Math.max(70, H * 0.16);
+  const cols = [];
+  for (let c = 0; c < count; c++) {
+    const near = hash(c, 1) > 0.55;
+    const k = hash(c, 6);
+    const slots = near ? 22 + Math.floor(hash(c, 4) * 8) : 10 + Math.floor(hash(c, 4) * 5);
+    const size = Math.max(12, Math.min(24, step * (near ? 0.78 : 0.62)));
+    const line = size * 1.16;
+    const color = k < 0.9 ? VN_GREEN : (k < 0.985 ? VN_CYAN : VN_MAGENTA);
+    // Rows per second, in pixels: near columns fall faster and carry longer
+    // trails; far ones are dim and slow.
+    const speed = ((near ? 1.5 : 0.6) + hash(c, 2) * (near ? 1.4 : 0.65)) * line;
+    const trail = [], tint = [];
+    for (let s = 0; s < slots; s++) {
+      trail.push(Math.pow(1 - s / slots, 1.35) * (near ? 1 : 0.55));
+      tint.push(
+        s === 0 ? VN_HEAD
+          : s < 3 ? (color === VN_GREEN ? VN_LIT : color)
+            : s < 9 ? color
+              : s < slots * 0.75 ? VN_MID : VN_TAIL
+      );
+    }
+    cols.push({
+      x: step * (c + 0.5),
+      size,
+      line,
+      slots,
+      speed,
+      phase: hash(c, 3) * 1000,
+      // Glyph shimmer: calm, and each slot on its own phase so a column
+      // never flips all its characters at once.
+      rate: 0.35 + hash(c, 8) * 0.4,
+      trail,
+      tint,
     });
   }
-  vnCols = { cols, rows, items };
-  return items;
-};
-
-let vnFrame = { t: -1, cols: -1, rows: -1, head: null, trail: null, color: null, alpha: null, glitch: null };
-const vnFrameData = (cols, rows, t) => {
-  if (vnFrame.t === t && vnFrame.cols === cols && vnFrame.rows === rows) return vnFrame;
-  const items = vnColumnData(cols, rows);
-  const head = [], trail = [], color = [], alpha = [], glitch = [];
-  for (let x = 0; x < cols; x++) {
-    const c = items[x];
-    const cycle = rows + c.trail;
-    // Head row of the drop this frame: it enters above the grid and leaves
-    // below it, so columns never start or stop in lockstep.
-    head.push((c.phase + t * c.speed) % cycle - c.trail);
-    trail.push(c.trail);
-    color.push(c.color);
-    alpha.push(c.alpha);
-    glitch.push(c.glitch);
-  }
-  vnFrame = { t, cols, rows, head, trail, color, alpha, glitch };
-  return vnFrame;
+  vnLayout = { w: W, h: H, margin, cols };
+  return vnLayout;
 };
 
 SCENES['verde-neon-matrix'] = {
-  cell(x, y, cols, rows, t) {
-    const f = vnFrameData(cols, rows, t);
-    const trail = f.trail[x];
-    const d = f.head[x] - y;
-    if (d < 0 || d >= trail) return;
-    const k = 1 - d / trail;
-    const a = Math.pow(k, 1.35) * f.alpha[x];
-    if (a < 0.04) return;
-    const tick = Math.floor(t * 4);
-    const gl = f.glitch[x] ? (tick + d) % 7 : 0;
-    const ch = VN_SET[Math.floor(hash(x + y * 3.1, y * 0.7 + tick * 0.13 + gl) * VN_SET.length)];
-    const color = f.color[x];
-    if (d < 1) return { fg: VN_HEAD, a: 0.65 + a * 0.35, ch };
-    if (d < 3) return { fg: color === VN_GREEN ? VN_LIT : color, a, ch };
-    if (d < 8) return { fg: color, a, ch };
-    return { fg: k > 0.25 ? VN_MID : VN_TAIL, a, ch };
+  draw(g, t) {
+    const W = g.width, H = g.height;
+    const L = vnLayoutFor(W, H), M = L.margin;
+    const travel = H + 2 * M;
+    const cols = L.cols;
+    for (let c = 0; c < cols.length; c++) {
+      const col = cols[c];
+      for (let s = 0; s < col.slots; s++) {
+        // Falling: the head (s = 0) is lowest, the tail trails above it.
+        let y = (col.phase - s * col.line + t * col.speed) % travel;
+        if (y < 0) y += travel;
+        y -= M;
+        // Both margins fade to 0, so the wrap at the top and the exit at the
+        // bottom are invisible and the tween never drags a glyph across.
+        let a = col.trail[s] * smoothstep(0, 1, (y + M) / M) * smoothstep(0, 1, (H + M - y) / M);
+        if (a < 0.004) {
+          // Still drawn (alpha 0) so the shape count and order never change.
+          g.text(col.x, y, VN_SET[0], col.tint[s], 0, col.size, s === 0);
+          continue;
+        }
+        const tick = Math.floor(t * col.rate + hash(c * 31 + s, 9) * 10);
+        const ch = VN_SET[Math.floor(hash(c * 31 + s, tick, 7) * VN_SET.length)];
+        g.text(col.x, y, ch, col.tint[s], a, col.size, s === 0);
+      }
+    }
   },
 };
